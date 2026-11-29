@@ -17,13 +17,14 @@
 package org.thunderdog.challegram.ui;
 
 import android.content.Context;
+import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
 
 import androidx.annotation.NonNull;
-import androidx.collection.LongSparseArray;
 import androidx.annotation.Nullable;
+import androidx.collection.LongSparseArray;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -65,7 +66,9 @@ public class DirectMessagesTopicsController extends RecyclerViewController<Direc
   static class TopicsLoader {
     private final Tdlib tdlib;
     private final long chatId;
+    private static final long RETRY_DELAY_MS = 2000;
     private boolean isLoading, isEndReached;
+    private long failedAtMs;
 
     TopicsLoader (Tdlib tdlib, long chatId) {
       this.tdlib = tdlib;
@@ -73,14 +76,19 @@ public class DirectMessagesTopicsController extends RecyclerViewController<Direc
     }
 
     void loadMore () {
-      if (isLoading || isEndReached) {
+      if (isLoading || isEndReached || SystemClock.uptimeMillis() - failedAtMs < RETRY_DELAY_MS) {
         return;
       }
       isLoading = true;
       tdlib.send(new TdApi.LoadDirectMessagesChatTopics(chatId, 100), (ok, error) -> tdlib.ui().post(() -> {
         isLoading = false;
-        if (ok == null) {
-          isEndReached = true;
+        if (error != null) {
+          // 404 means that all topics are loaded; other errors are retried on the next scroll.
+          if (error.code == 404) {
+            isEndReached = true;
+          } else {
+            failedAtMs = SystemClock.uptimeMillis();
+          }
         }
       }));
     }
