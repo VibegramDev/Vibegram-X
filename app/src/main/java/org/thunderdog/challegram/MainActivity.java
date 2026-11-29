@@ -158,7 +158,7 @@ public class MainActivity extends BaseActivity implements GlobalAccountListener,
     Intent intent = getIntent();
     if (intent != null && (savedInstanceState != null ||
       (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0)) {
-      Intents.removeCallBackToken(intent);
+      Intents.removeNotificationIntentToken(intent);
     }
 
     Crash crash = TdlibManager.instance().getRecoveryCrashInfo();
@@ -944,8 +944,12 @@ public class MainActivity extends BaseActivity implements GlobalAccountListener,
 
     if (action.startsWith(Intents.ACTION_OPEN_OAUTH)) {
       // «Login Request» notification: the confirmation sheet of that account.
-      final int accountId = intent.getIntExtra("account_id", TdlibAccount.NO_ID);
-      final String oauthUrl = intent.getStringExtra("oauth_url");
+      if (!Intents.isNotificationIntentTrusted(intent)) {
+        return false;
+      }
+      Intents.removeNotificationIntentToken(intent);
+      final int accountId = intent.getIntExtra(Intents.KEY_ACCOUNT_ID, TdlibAccount.NO_ID);
+      final String oauthUrl = intent.getStringExtra(Intents.KEY_OAUTH_URL);
       if (accountId == TdlibAccount.NO_ID || StringUtils.isEmpty(oauthUrl) || !TdlibManager.instance().hasAccount(accountId)) {
         return false;
       }
@@ -1044,7 +1048,7 @@ public class MainActivity extends BaseActivity implements GlobalAccountListener,
       int accountId = intent.getIntExtra(Intents.KEY_ACCOUNT_ID, TdlibAccount.NO_ID);
       long userId = intent.getLongExtra(Intents.KEY_USER_ID, 0);
       if (accountId == TdlibAccount.NO_ID || userId == 0 ||
-        !Intents.isCallBackTrusted(intent) || !TdlibManager.instance().hasAccount(accountId)) {
+        !Intents.isNotificationIntentTrusted(intent) || !TdlibManager.instance().hasAccount(accountId)) {
         return false;
       }
       if (getActivityState() == UI.State.RESUMED) {
