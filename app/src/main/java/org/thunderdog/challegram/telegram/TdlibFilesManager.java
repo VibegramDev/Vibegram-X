@@ -1488,10 +1488,12 @@ public class TdlibFilesManager implements GlobalConnectionListener {
 
   @Override
   public void onConnectionTypeChanged (int oldConnectionType, int connectionType) {
-    if (oldConnectionType != connectionType) {
-      autoDataSaverSuppressedFor = -1;
+    if (oldConnectionType == connectionType) {
+      return;
     }
-    if (!isDataSaverEventuallyEnabled(oldConnectionType) && isDataSaverEventuallyEnabled(connectionType)) {
+    boolean wasAutoEnabled = isDataSaverEventuallyEnabled(oldConnectionType);
+    autoDataSaverSuppressedFor = -1;
+    if (!wasAutoEnabled && isDataSaverEventuallyEnabled(connectionType)) {
       cancelAllPendingDownloads();
     }
   }

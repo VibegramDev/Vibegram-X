@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="vg_GitHubUpdates">App updates</string>
+  <string name="vg_CheckGitHubUpdates">Check for updates</string>
+  <string name="vg_InstallGitHubUpdate">Install update</string>
+  <string name="vg_UpdateChecking">Checking GitHub…</string>
+  <string name="vg_UpdateCurrent">No new releases</string>
+  <string name="vg_UpdateAvailable">Version %1$s is available</string>
+  <string name="vg_UpdateDownloading">Downloading… %1$d%%</string>
+  <string name="vg_UpdateVerifying">Verifying the update…</string>
+  <string name="vg_UpdateReady">The update is ready to install</string>
+  <string name="vg_UpdateInstalling">Confirm the update in the Android installer</string>
+  <string name="vg_UpdateCheckError">Could not check GitHub. Try again.</string>
+  <string name="vg_UpdateDownloadError">Could not download or verify the update. Nothing was installed.</string>
+  <string name="vg_UpdateInstallError">Could not open the installer or install the update.</string>
+  <string name="vg_UpdatePermission">Allow Vibegram X to install apps in Android settings, then return here.</string>
+  <item type="id" name="controller_vgGitHubUpdates" />
+  <item type="id" name="vg_update_status" />
+  <item type="id" name="vg_update_action" />
+</resources>

@@ -31,6 +31,7 @@ import androidx.annotation.StringRes;
 
 import org.thunderdog.challegram.U;
 import org.thunderdog.challegram.core.Lang;
+import org.thunderdog.challegram.telegram.Tdlib;
 import org.thunderdog.challegram.theme.ColorId;
 import org.thunderdog.challegram.theme.Theme;
 import org.thunderdog.challegram.tool.Drawables;
@@ -38,6 +39,7 @@ import org.thunderdog.challegram.tool.Fonts;
 import org.thunderdog.challegram.tool.Paints;
 import org.thunderdog.challegram.tool.Screen;
 import org.thunderdog.challegram.tool.Views;
+import org.thunderdog.challegram.widget.CustomEmojiTextView;
 import org.thunderdog.challegram.widget.EmojiTextView;
 
 import me.vkryl.android.AnimatorUtils;
@@ -52,6 +54,10 @@ public class DoubleHeaderView extends FrameLayoutFix implements RtlCheckListener
   private @Nullable Drawable titleIcon;
 
   public DoubleHeaderView (Context context) {
+    this(context, null);
+  }
+
+  public DoubleHeaderView (Context context, @Nullable Tdlib tdlib) {
     super(context);
 
     FrameLayoutFix.LayoutParams params;
@@ -59,7 +65,7 @@ public class DoubleHeaderView extends FrameLayoutFix implements RtlCheckListener
     params = FrameLayoutFix.newParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | (Lang.rtl() ? Gravity.RIGHT : Gravity.LEFT));
     params.topMargin = Screen.dp(5f);
 
-    titleView = new EmojiTextView(context) {
+    titleView = new CustomEmojiTextView(context, tdlib) {
       @Override
       protected void onDraw (Canvas canvas) {
         super.onDraw(canvas);

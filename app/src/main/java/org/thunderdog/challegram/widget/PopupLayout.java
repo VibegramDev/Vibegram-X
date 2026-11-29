@@ -436,7 +436,6 @@ public class PopupLayout extends RootFrameLayout implements FactorAnimator.Targe
           return;
         } catch (Throwable t) {
           Log.e("Cannot show window", t);
-          android.util.Log.w("PopupLayout", "Cannot show window, attempt " + (systemWindowAttempts + 1), t);
           retryOrDropSystemWindow(anchorView);
         }
         return;

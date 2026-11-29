@@ -81,6 +81,8 @@ public class Intents {
   public static final int ACTIVITY_RESULT_VIDEO_CAPTURE = 109;
   public static final int ACTIVITY_RESULT_MANAGE_STORAGE = 110;
   public static final int ACTIVITY_RESULT_WEB_APP_FILE_CHOOSER = 111;
+  public static final int ACTIVITY_RESULT_VIBEGRAM_UPDATE = 112;
+  public static final int ACTIVITY_RESULT_VIBEGRAM_UPDATE_PERMISSION = 113;
 
   private static final String PACKAGE_NAME = BuildConfig.APPLICATION_ID; // AppContext.get().getPackageName();
 
@@ -90,6 +92,7 @@ public class Intents {
   public static final String ACTION_OPEN_CALL = PACKAGE_NAME + ".OPEN_CALL";
   public static final String KEY_OPEN_CHAT = "open_chat";
   public static final String KEY_ACCOUNT_ID = "account_id";
+  public static final String KEY_OAUTH_URL = "oauth_url";
   public static final String KEY_CALL_ID = "call_id";
 
   public static final String ACTION_END_CALL = PACKAGE_NAME + ".END_CALL";
@@ -734,15 +737,26 @@ public class Intents {
     return intent;
   }
 
+  public static Intent valueOfOAuthNotification (int accountId, String url) {
+    Intent intent = new Intent(UI.getContext(), MainActivity.class);
+    secureIntent(intent, true);
+    intent.setAction(ACTION_OPEN_OAUTH + "." + accountId + "." + Math.random());
+    intent.putExtra(KEY_ACCOUNT_ID, accountId);
+    intent.putExtra(KEY_OAUTH_URL, url);
+    intent.putExtra(KEY_CALL_BACK_TOKEN, callBackToken());
+    return intent;
+  }
+
   private static long callBackToken () {
     return org.thunderdog.challegram.unsorted.Settings.instance().getCallBackToken();
   }
 
-  public static boolean isCallBackTrusted (Intent intent) {
-    return intent.getLongExtra(KEY_CALL_BACK_TOKEN, 0) == callBackToken();
+  public static boolean isNotificationIntentTrusted (Intent intent) {
+    long token = intent.getLongExtra(KEY_CALL_BACK_TOKEN, 0);
+    return token != 0 && token == callBackToken();
   }
 
-  public static void removeCallBackToken (Intent intent) {
+  public static void removeNotificationIntentToken (Intent intent) {
     intent.removeExtra(KEY_CALL_BACK_TOKEN);
   }
 

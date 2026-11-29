@@ -1165,7 +1165,6 @@ public class TdlibUi extends Handler {
 
   public void showForumTopicMuteOptions (final ViewController<?> context, final TdApi.ForumTopic topic, @Nullable Runnable after) {
     final long chatId = topic.info.chatId;
-    final int forumTopicId = topic.info.forumTopicId;
     final int chatMuteFor = tdlib.chatMuteFor(chatId);
     final boolean useDefaultMuteFor = topic.notificationSettings == null || topic.notificationSettings.useDefaultMuteFor;
     final int muteFor = tdlib.forumTopicMuteFor(chatId, topic);
@@ -1191,21 +1190,24 @@ public class TdlibUi extends Handler {
       fillMuteOptions(ids, icons, strings, null, false, !TD.isMutedForever(chatMuteFor), true, false, false, null, false);
     }
     context.showOptions(topic.info.name, ids.get(), strings.get(), null, icons.get(), (itemView, id) -> {
-      TdApi.ChatNotificationSettings settings = copyOf(topic.notificationSettings);
-      if (id == R.id.btn_menu_resetToDefault) {
-        settings.useDefaultMuteFor = true;
-      } else {
-        int newMuteFor = getMuteDurationForId(id);
-        if (newMuteFor == -1) {
-          return true;
-        }
-        settings.muteFor = newMuteFor;
-        settings.useDefaultMuteFor = newMuteFor == 0 && chatMuteFor == 0;
-      }
-      tdlib.send(new TdApi.SetForumTopicNotificationSettings(chatId, forumTopicId, settings), tdlib.typedOkHandler());
+      boolean reset = id == R.id.btn_menu_resetToDefault;
+      int newMuteFor = reset ? 0 : getMuteDurationForId(id);
+      if (newMuteFor == -1) return true;
+      applyForumTopicMute(topic, newMuteFor, reset || newMuteFor == 0 && tdlib.chatMuteFor(chatId) == 0);
       U.run(after);
       return true;
     });
+  }
+
+  public void setForumTopicMuted (TdApi.ForumTopic topic, boolean muted) {
+    applyForumTopicMute(topic, muted ? MUTE_FOREVER : 0, false);
+  }
+
+  private void applyForumTopicMute (TdApi.ForumTopic topic, int muteFor, boolean useDefault) {
+    TdApi.ChatNotificationSettings settings = copyOf(topic.notificationSettings);
+    settings.muteFor = muteFor;
+    settings.useDefaultMuteFor = useDefault;
+    tdlib.send(new TdApi.SetForumTopicNotificationSettings(topic.info.chatId, topic.info.forumTopicId, settings), tdlib.typedOkHandler());
   }
 
   private static TdApi.ChatNotificationSettings copyOf (@Nullable TdApi.ChatNotificationSettings settings) {
@@ -1499,15 +1501,8 @@ public class TdlibUi extends Handler {
     if (contact == null) {
       return;
     }
-    TdApi.User user = contact.userId != 0 ? tdlib.cache().user(contact.userId) : null;
-    if (user != null && false) {
-      addContact(context, user, contact.phoneNumber);
-    } else {
-      PhoneController controller = new PhoneController(context.context(), context.tdlib());
-      controller.setMode(PhoneController.MODE_ADD_CONTACT);
-      controller.setInitialData(contact.phoneNumber, contact.firstName, contact.lastName);
-      context.navigationController().navigateTo(controller);
-    }
+    PhoneController controller = PhoneController.forNewContact(context.context(), context.tdlib(), contact);
+    context.navigationController().navigateTo(controller);
   }
 
   public void addContact (ViewController<?> context, TdApi.User user ) {
@@ -1525,15 +1520,6 @@ public class TdlibUi extends Handler {
     controller.setUser(user);
     controller.setKnownPhoneNumber(knownPhoneNumber);
     context.navigationController().navigateTo(controller);
-
-    /*if (!TD.hasPhoneNumber(user)) {
-
-    } else {
-      PhoneController controller = new PhoneController(context.context(), context.tdlib());
-      controller.setMode(PhoneController.MODE_ADD_CONTACT);
-      controller.setInitialData(user.id, user.phoneNumber, user.firstName, user.lastName);
-      context.navigationController().navigateTo(controller);
-    }*/
   }
 
   public void addAccount (BaseActivity context, boolean allowConfirm, boolean isDebug) {
@@ -1541,8 +1527,7 @@ public class TdlibUi extends Handler {
     if (accountId == TdlibAccount.NO_ID) {
       return;
     }
-    PhoneController c = new PhoneController(context, TdlibManager.getTdlib(accountId));
-    c.setIsAccountAdd(true);
+    PhoneController c = PhoneController.forAddingAccount(context, TdlibManager.getTdlib(accountId));
     context.navigation().navigateTo(c);
   }
 
@@ -2246,7 +2231,7 @@ public class TdlibUi extends Handler {
     final boolean onlyScheduled = (options & CHAT_OPTION_SCHEDULED_MESSAGES) != 0;
     final TdApi.InternalLinkTypeVideoChat voiceChatInvitation = params != null ? params.videoChatOrLiveStreamInvitation : null;
     final ThreadInfo messageThread = params != null ? params.threadInfo : null;
-    final TdApi.MessageTopic messageTopicId = params != null ? params.messageTopicId : null;
+    final TdApi.MessageTopic requestedTopic = params != null ? params.messageTopicId : null;
     final TdApi.SearchMessagesFilter filter = params != null ? params.filter : null;
     final MessagesController.Referrer referrer = params != null && !StringUtils.isEmpty(params.inviteLink) ? new MessagesController.Referrer(params.inviteLink) : null;
     final TdApi.FormattedText forceDraft = params != null && !Td.isEmpty(params.fillDraft) ? params.fillDraft : null;
@@ -2258,14 +2243,15 @@ public class TdlibUi extends Handler {
     }
 
     // Forums viewed as topics and chats with bots that have topics, as in the official app: tabs above or beside
-    // the chat (a regular chat screen, so that everything below applies), or the list of topics, as chosen on this device.
-    // The layout set by the admins is ignored. Anything to do in the chat itself opens it with the tabs.
+    // the chat (a regular chat screen), or the topic list. Local choices override the server layout.
+    // Actions that need the chat itself open it with the tabs.
     final boolean isBotForum = tdlib.isBotForum(chat.id);
     final boolean openForumTabs;
-    if ((isBotForum || (tdlib.isForum(chat.id) && chat.viewAsTopics)) && messageThread == null && messageTopicId == null && !onlyScheduled) {
+    final TdApi.ForumTopic rememberedTopic;
+    if ((isBotForum || (tdlib.isForum(chat.id) && chat.viewAsTopics)) && messageThread == null && requestedTopic == null && !onlyScheduled) {
       boolean needChat = shareItem != null || forceDraft != null || voiceChatInvitation != null ||
         (params != null && params.highlightMessageId != null) || (options & (CHAT_OPTION_NO_OPEN | CHAT_OPTION_OPEN_FORUM_CHAT)) != 0;
-      if (!needChat && !tdlib.settings().isForumViewTabs(chat.id, isBotForum)) {
+      if (!needChat && !tdlib.settings().isForumViewTabs(chat.id)) {
         ForumTopicsController listController = new ForumTopicsController(context.context(), context.tdlib());
         listController.setArguments(new ForumTopicsController.Arguments(chat));
         NavigationController nav = context.context().navigation();
@@ -2283,9 +2269,17 @@ public class TdlibUi extends Handler {
         return;
       }
       openForumTabs = true;
+      // Only ordinary entry restores a tab. Notification, share, call and explicit whole-chat flows keep their target.
+      rememberedTopic = !needChat && referrer == null && filter == null &&
+        (params == null || !params.highlightSet) && (options & CHAT_OPTION_START_CALL) == 0 ?
+          tdlib.topics().list(chat.id).visibleTopic(tdlib.settings().getLastForumTopic(chat.id, isBotForum)) : null;
     } else {
-      openForumTabs = false;
+      openForumTabs = requestedTopic instanceof TdApi.MessageTopicForum && messageThread == null && !onlyScheduled &&
+        (isBotForum || (tdlib.isForum(chat.id) && chat.viewAsTopics)) && tdlib.settings().isForumViewTabs(chat.id);
+      rememberedTopic = null;
     }
+    final TdApi.MessageTopic messageTopicId = rememberedTopic != null ?
+      new TdApi.MessageTopicForum(rememberedTopic.info.forumTopicId) : requestedTopic;
 
     // Channel direct messages administered by the user: one conversation per sender, as tabs above the chat
     // or as a list (as forum topics; the choice is kept per chat). Anything to do in the chat itself opens it with the tabs.
@@ -2335,14 +2329,14 @@ public class TdlibUi extends Handler {
       highlightMode = params.highlightMode;
       highlightMessageId = params.highlightMessageId;
     } else {
-      highlightMode = MessagesManager.getAnchorHighlightMode(tdlib.id(), chat, messageThread);
-      highlightMessageId = MessagesManager.getAnchorMessageId(tdlib.id(), chat, messageThread, highlightMode);
+      highlightMode = MessagesManager.getAnchorHighlightMode(tdlib.id(), chat, messageThread, messageTopicId);
+      highlightMessageId = MessagesManager.getAnchorMessageId(tdlib.id(), chat, messageThread, messageTopicId, highlightMode);
     }
 
     final boolean isSelfChat = tdlib.isSelfChat(chat.id);
 
     boolean doneOpen = false;
-    if (context instanceof MessagesController && !((MessagesController) context).inPreviewMode() && ((MessagesController) context).compareChat(chat.id, messageThread, onlyScheduled)) {
+    if (context instanceof MessagesController && !((MessagesController) context).inPreviewMode() && ((MessagesController) context).compareChat(chat.id, messageThread, messageTopicId, onlyScheduled)) {
       boolean doneSomething = false;
       if (highlightMode == MessagesManager.HIGHLIGHT_MODE_NORMAL && highlightMessageId != null) {
         ((MessagesController) context).highlightMessage(highlightMessageId, urlOpenParameters);
@@ -2374,7 +2368,7 @@ public class TdlibUi extends Handler {
     }
     if (!doneOpen && highlightMode == MessagesManager.HIGHLIGHT_MODE_NORMAL && highlightMessageId != null) {
       ViewController<?> c = context.context().navigation().getCurrentStackItem();
-      if (c != null && c != context && c.tdlib() == context.tdlib() && c instanceof MessagesController && !((MessagesController) c).inPreviewMode() && ((MessagesController) c).compareChat(chat.id, messageThread, onlyScheduled)) {
+      if (c != null && c != context && c.tdlib() == context.tdlib() && c instanceof MessagesController && !((MessagesController) c).inPreviewMode() && ((MessagesController) c).compareChat(chat.id, messageThread, messageTopicId, onlyScheduled)) {
         ((MessagesController) c).highlightMessage(highlightMessageId, urlOpenParameters);
         doneOpen = true;
       }
@@ -2452,6 +2446,7 @@ public class TdlibUi extends Handler {
     if (openForumTabs || openDirectMessagesTabs) {
       arguments.topicTabs();
     }
+    if (rememberedTopic != null) arguments.setForumTopic(rememberedTopic);
     controller.setArguments(arguments
       .setScheduled(onlyScheduled)
       .referrer(referrer)
@@ -8377,6 +8372,11 @@ public class TdlibUi extends Handler {
       PRIVACY_SETTINGS = 2;
   }
   public void openBirthdateEditor (ViewController<?> context, View view, @BirthdateOpenOrigin int origin) {
+    openBirthdateEditor(context, view, origin, birthdate -> showBirthdatePicker(context, birthdate));
+  }
+
+  /** @param editor opens the date editor for the current birthdate (null if not set) */
+  public void openBirthdateEditor (ViewController<?> context, View view, @BirthdateOpenOrigin int origin, RunnableData<TdApi.Birthdate> editor) {
     TdApi.UserFullInfo userFull = tdlib.myUserFull();
     if (userFull == null)
       return;
@@ -8419,7 +8419,7 @@ public class TdlibUi extends Handler {
           .build());
       }
       if (b.itemCount() == 1) {
-        showBirthdatePicker(context, currentBirthdate);
+        editor.runWithData(currentBirthdate);
         return;
       }
       context.showOptions(b.build(), (optionItemView, id) -> {
@@ -8428,7 +8428,7 @@ public class TdlibUi extends Handler {
           c.setArguments(new SettingsPrivacyKeyController.Args(new TdApi.UserPrivacySettingShowBirthdate()));
           context.navigateTo(c);
         } else if (id == R.id.btn_birthdate) {
-          showBirthdatePicker(context, currentBirthdate);
+          editor.runWithData(currentBirthdate);
         } else if (id == R.id.btn_delete) {
           context.tdlib().send(new TdApi.SetBirthdate(null), (ok, setError) -> {
             if (setError != null) {

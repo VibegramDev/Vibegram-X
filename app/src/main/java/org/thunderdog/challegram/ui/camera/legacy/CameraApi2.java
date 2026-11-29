@@ -286,7 +286,8 @@ public class CameraApi2 extends CameraApi {
   private int sensorOrientation;
   private DeviceCallback deviceCallback;
   private CameraDevice device;
-  private CameraCaptureSession session;
+  /** Volatile: capture callbacks compare their session with it on the callback thread */
+  private volatile CameraCaptureSession session;
   private Surface outputSurface;
   private CaptureRequest.Builder requestBuilder;
   private int sessionGeneration;
@@ -1010,6 +1011,9 @@ public class CameraApi2 extends CameraApi {
   private final CameraCaptureSession.CaptureCallback captureCallback = new CameraCaptureSession.CaptureCallback() {
     @Override
     public void onCaptureCompleted (@NonNull CameraCaptureSession session, @NonNull CaptureRequest request, @NonNull TotalCaptureResult result) {
+      if (session != CameraApi2.this.session) {
+        return; // a late frame of a closed session must not confirm the first frame of the next one
+      }
       RoundRecordStats.onCameraFrame(result.get(CaptureResult.SENSOR_FRAME_DURATION), result.get(CaptureResult.SENSOR_EXPOSURE_TIME));
       if (!firstFrameReceived) {
         firstFrameReceived = true;

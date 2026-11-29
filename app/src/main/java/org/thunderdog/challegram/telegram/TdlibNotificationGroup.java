@@ -101,9 +101,11 @@ public class TdlibNotificationGroup implements Iterable<TdlibNotification> {
     return chatId;
   }
 
+  /** Topic that a reply from the notification goes to: the forum topic shown in its title. */
   @Nullable
   public TdApi.MessageTopic getMessageTopicId () {
-    return null;
+    long forumTopicId = findSingleForumTopicId();
+    return forumTopicId != 0 ? new TdApi.MessageTopicForum((int) forumTopicId) : null;
   }
 
   public boolean isSelfChat () {

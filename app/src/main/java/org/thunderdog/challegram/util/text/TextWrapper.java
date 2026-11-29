@@ -475,6 +475,19 @@ public class TextWrapper implements ListAnimator.Measurable, Destroyable, Text.T
     }
   }
 
+  public void collectAccessibilityParts (View view, @Nullable android.graphics.Rect clip, Text.AccessibilityPartConsumer out) {
+    Text current = getCurrent();
+    if (current != null) {
+      current.collectAccessibilityParts(view, clickCallback, clip, out);
+    }
+  }
+
+  /** Do not expose literal text hidden under a spoiler to an accessibility service. */
+  public CharSequence getAccessibilityLabel (CharSequence fallback) {
+    Text current = getCurrent();
+    return current == null || current.hasUnrevealedSpoilers() || text.trim().isEmpty() ? fallback : text;
+  }
+
   private Text.ClickCallback clickCallback;
 
   public TextWrapper setClickCallback (Text.ClickCallback clickCallback) {

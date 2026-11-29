@@ -70,16 +70,14 @@ import me.vkryl.core.lambda.Destroyable;
 /**
  * Main sections of the app: chats, calls, contacts and settings (shown as the user's avatar).
  * Tablet: floating bar at the bottom of the chat list (search is the search bar in the app bar there).
- * Phone: the dock, the same floating bar, compact, centered at the bottom, with the search button before settings.
+ * Phone: the compact floating dock at the bottom (search is a separate button in the app bar).
  */
 public class MainNavigationBar extends FrameLayoutFix implements Destroyable {
   // Item ids are also indexes in the items array.
   public static final int ITEM_CHATS = 0;
   public static final int ITEM_CALLS = 1;
   public static final int ITEM_CONTACTS = 2;
-  /** Phone: opens the search of the chat list, before settings. An action, not a section: never selected, not one of the tabs. */
-  public static final int ITEM_SEARCH = 3;
-  public static final int ITEM_SETTINGS = 4;
+  public static final int ITEM_SETTINGS = 3;
   public interface Callback {
     void onNavigationItemClick (int item);
   }
@@ -113,7 +111,7 @@ public class MainNavigationBar extends FrameLayoutFix implements Destroyable {
   /** Phone dock style in a short window (landscape): the compact bar is at the end, the folder chips in line with it. */
   private boolean isCompactBarAtEnd;
 
-  /** Compact floating bar (phone dock style): 74dp per item and 2dp padding at the ends (300dp for 4 items). */
+  /** Compact floating bar (phone dock style): 74dp per item and 2dp padding at the ends. */
   private static final float COMPACT_ITEM_WIDTH = 74f;
   private static final float COMPACT_PADDING = BAR_INDICATOR_INSET / 2f;
 
@@ -158,7 +156,6 @@ public class MainNavigationBar extends FrameLayoutFix implements Destroyable {
       new ItemView(context, ITEM_CHATS, R.drawable.vg_tab_chats_24, R.drawable.vg_tab_chats_active_24, R.string.Chats),
       new ItemView(context, ITEM_CALLS, R.drawable.vg_tab_calls_24, R.drawable.vg_tab_calls_active_24, R.string.Calls),
       new ItemView(context, ITEM_CONTACTS, R.drawable.vg_tab_contacts_24, R.drawable.vg_tab_contacts_active_24, R.string.Contacts),
-      new ItemView(context, ITEM_SEARCH, R.drawable.baseline_search_24, 0, R.string.Search),
       new ItemView(context, ITEM_SETTINGS, 0, 0, R.string.Settings)
     };
     items[ITEM_SETTINGS].addView(avatarView);
@@ -203,7 +200,7 @@ public class MainNavigationBar extends FrameLayoutFix implements Destroyable {
       public void onInitializeAccessibilityNodeInfo (@NonNull View host, @NonNull AccessibilityNodeInfoCompat info) {
         super.onInitializeAccessibilityNodeInfo(host, info);
         info.setCollectionInfo(AccessibilityNodeInfoCompat.CollectionInfoCompat.obtain(1,
-          visibleItemCount() - (items[ITEM_SEARCH].getVisibility() != View.GONE ? 1 : 0), false,
+          visibleItemCount(), false,
           AccessibilityNodeInfoCompat.CollectionInfoCompat.SELECTION_MODE_SINGLE));
       }
     });
@@ -253,7 +250,7 @@ public class MainNavigationBar extends FrameLayoutFix implements Destroyable {
       if (item == view) {
         break;
       }
-      if (item.getVisibility() != View.GONE && item.id != ITEM_SEARCH) {
+      if (item.getVisibility() != View.GONE) {
         index++;
       }
     }
@@ -340,8 +337,7 @@ public class MainNavigationBar extends FrameLayoutFix implements Destroyable {
   }
 
   /**
-   * M3 pressed state layer: ripple clipped to the shape of the element (the active indicator for
-   * destinations, the container for the search button), drawn above it so it stays visible.
+   * M3 pressed state layer: ripple clipped to the active indicator, drawn above it so it stays visible.
    */
   private void setPressedStateLayer (View view, Drawable mask) {
     Drawable ripple;
@@ -560,10 +556,6 @@ public class MainNavigationBar extends FrameLayoutFix implements Destroyable {
         @Override
         public void onInitializeAccessibilityNodeInfo (@NonNull View host, @NonNull AccessibilityNodeInfoCompat info) {
           super.onInitializeAccessibilityNodeInfo(host, info);
-          if (id == ITEM_SEARCH) {
-            info.setClassName("android.widget.Button");
-            return;
-          }
           // Tab, "N of M", selected (MDC NavigationBarItemView).
           info.setRoleDescription(getResources().getString(R.string.vg_TabRole));
           int index = visibleIndexOf(ItemView.this);

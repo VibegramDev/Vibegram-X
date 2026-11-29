@@ -2171,9 +2171,9 @@ public class ChatsController extends TelegramViewController<ChatsController.Argu
     boolean opensAsTopics = tdlib.isForum(chat.id) || tdlib.isBotForum(chat.id) ||
       tdlib.isAdministeredDirectMessagesChat(chat.id);
     if (!opensAsTopics &&
-      (highlightMode = MessagesManager.getAnchorHighlightMode(tdlib.id(), chat, null)) !=
+      (highlightMode = MessagesManager.getAnchorHighlightMode(tdlib.id(), chat, null, null)) !=
         MessagesManager.HIGHLIGHT_MODE_NONE) {
-      params = new TdlibUi.ChatOpenParameters().shareItem(shareItem).highlightMessage(highlightMode, MessagesManager.getAnchorMessageId(tdlib.id(), chat, null, highlightMode));
+      params = new TdlibUi.ChatOpenParameters().shareItem(shareItem).highlightMessage(highlightMode, MessagesManager.getAnchorMessageId(tdlib.id(), chat, null, null, highlightMode));
     } else {
       params = new TdlibUi.ChatOpenParameters().shareItem(shareItem);
     }

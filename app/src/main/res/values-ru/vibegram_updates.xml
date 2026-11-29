@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="vg_GitHubUpdates">Обновления приложения</string>
+  <string name="vg_CheckGitHubUpdates">Проверить обновления</string>
+  <string name="vg_InstallGitHubUpdate">Установить обновление</string>
+  <string name="vg_UpdateChecking">Проверяем GitHub…</string>
+  <string name="vg_UpdateCurrent">Новых релизов нет</string>
+  <string name="vg_UpdateAvailable">Доступна версия %1$s</string>
+  <string name="vg_UpdateDownloading">Скачиваем… %1$d%%</string>
+  <string name="vg_UpdateVerifying">Проверяем скачанный файл…</string>
+  <string name="vg_UpdateReady">Обновление готово к установке</string>
+  <string name="vg_UpdateInstalling">Подтвердите обновление в установщике Android</string>
+  <string name="vg_UpdateCheckError">Не удалось проверить GitHub. Повторите попытку.</string>
+  <string name="vg_UpdateDownloadError">Не удалось скачать или проверить обновление. Ничего не установлено.</string>
+  <string name="vg_UpdateInstallError">Не удалось открыть установщик или установить обновление.</string>
+  <string name="vg_UpdatePermission">Разрешите Vibegram X установку приложений в настройках Android и вернитесь сюда.</string>
+</resources>

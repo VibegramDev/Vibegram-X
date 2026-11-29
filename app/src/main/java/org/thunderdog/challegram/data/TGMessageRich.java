@@ -9,6 +9,7 @@ package org.thunderdog.challegram.data;
 
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.util.SparseArray;
 import android.view.MotionEvent;
@@ -19,11 +20,14 @@ import android.widget.OverScroller;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat;
 
 import org.drinkless.tdlib.TdApi;
 import org.thunderdog.challegram.component.MediaCollectorDelegate;
 import org.thunderdog.challegram.component.chat.MessageView;
 import org.thunderdog.challegram.component.chat.MessagesManager;
+import org.thunderdog.challegram.R;
+import org.thunderdog.challegram.component.chat.MessageContentAccessibility;
 import org.thunderdog.challegram.core.Lang;
 import org.thunderdog.challegram.loader.ComplexReceiver;
 import org.thunderdog.challegram.loader.DoubleImageReceiver;
@@ -46,6 +50,7 @@ import org.thunderdog.challegram.util.text.TextStyleProvider;
 import org.thunderdog.challegram.util.text.TextWrapper;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.IdentityHashMap;
 import java.util.List;
 
@@ -144,6 +149,7 @@ public class TGMessageRich extends TGMessage implements MediaWrapper.OnClickList
   // Parsing
 
   private void parseBlocks () {
+    accessibilityGeneration++;
     destroyBlocks();
     blocks.clear();
     texts.clear();
@@ -678,13 +684,14 @@ public class TGMessageRich extends TGMessage implements MediaWrapper.OnClickList
     if (table.cells == null || table.cells.length == 0) {
       return null;
     }
-    int columnCount = 0;
-    for (TdApi.PageBlockTableCell[] row : table.cells) {
-      int count = 0;
-      for (TdApi.PageBlockTableCell cell : row) {
-        count += Math.max(1, cell.colspan);
+    final int[][] columns = PageBlockTable.cellColumns(table.cells);
+    int columnCount = 0, rowCount = 0;
+    for (int rowIndex = 0; rowIndex < table.cells.length; rowIndex++) {
+      for (int cellIndex = 0; cellIndex < table.cells[rowIndex].length; cellIndex++) {
+        TdApi.PageBlockTableCell cell = table.cells[rowIndex][cellIndex];
+        columnCount = Math.max(columnCount, columns[rowIndex][cellIndex] + Math.max(1, cell.colspan));
+        rowCount = Math.max(rowCount, rowIndex + Math.max(1, cell.rowspan));
       }
-      columnCount = Math.max(columnCount, count);
     }
     if (columnCount == 0) {
       return null;
@@ -700,10 +707,10 @@ public class TGMessageRich extends TGMessage implements MediaWrapper.OnClickList
           text = bold(text);
         }
         TextWrapper wrapper = text != null ? newText(text, table.isCompact ? -2f : -1f, getTextColorSet()) : null;
-        cells[rowIndex][cellIndex] = new TableBlock.Cell(cell, wrapper);
+        cells[rowIndex][cellIndex] = new TableBlock.Cell(cell, wrapper, columns[rowIndex][cellIndex], rowIndex);
       }
     }
-    TableBlock tableBlock = new TableBlock(table, cells, columnCount);
+    TableBlock tableBlock = new TableBlock(table, cells, columnCount, rowCount);
     tables.add(tableBlock);
     registerInteraction(tableBlock);
     return withCaption(tableBlock, table.caption != null ? new TdApi.PageBlockCaption(table.caption, null) : null);
@@ -1096,6 +1103,7 @@ public class TGMessageRich extends TGMessage implements MediaWrapper.OnClickList
   }
 
   private void toggleExpanded (Object key, boolean defaultValue) {
+    accessibilityGeneration++;
     Boolean current = expandedState.get(key);
     boolean expanded = current != null ? current : defaultValue;
     expandedState.put(key, !expanded);
@@ -1105,6 +1113,33 @@ public class TGMessageRich extends TGMessage implements MediaWrapper.OnClickList
   private boolean isExpanded (Object key, boolean defaultValue) {
     Boolean current = expandedState.get(key);
     return current != null ? current : defaultValue;
+  }
+
+  private int accessibilityGeneration;
+
+  private Runnable liveAccessibilityAction (Runnable action) {
+    final int generation = accessibilityGeneration;
+    return () -> {
+      if (generation == accessibilityGeneration) {
+        action.run();
+      }
+    };
+  }
+
+  private void addTextActions (MessageView view, TextWrapper text, @Nullable Rect clip) {
+    MessageContentAccessibility accessibility = view.getContentAccessibility();
+    if (accessibility != null) {
+      text.collectAccessibilityParts(view, clip, (key, label, bounds, click) ->
+        accessibility.add(key, label, bounds, MessageContentAccessibility.NO_CHECK_STATE, liveAccessibilityAction(click), null));
+    }
+  }
+
+  private void addToggle (MessageView view, Object key, boolean defaultValue, boolean expanded, CharSequence name, Rect bounds) {
+    MessageContentAccessibility accessibility = view.getContentAccessibility();
+    if (accessibility != null) {
+      accessibility.add(key, Lang.getString(expanded ? R.string.vg_A11yCollapse : R.string.vg_A11yExpand, name), bounds,
+        MessageContentAccessibility.NO_CHECK_STATE, liveAccessibilityAction(() -> toggleExpanded(key, defaultValue)), null);
+    }
   }
 
   // Media viewer
@@ -1120,7 +1155,13 @@ public class TGMessageRich extends TGMessage implements MediaWrapper.OnClickList
         continue;
       }
       TdApi.PageBlockCaption caption = i < mediaCaptions.size() ? mediaCaptions.get(i) : null;
-      String captionString = caption != null && caption.text != null ? TD.getText(caption.text) : null;
+      String captionString = null;
+      if (caption != null && caption.text != null) {
+        // The viewer caption is plain text: spoilers stay hidden, as in the message bubble.
+        StringBuilder b = new StringBuilder();
+        TD.getText(caption.text, b, true);
+        captionString = b.toString();
+      }
       TdApi.FormattedText captionText = !StringUtils.isEmpty(captionString) ? new TdApi.FormattedText(captionString, null) : null;
       MediaItem item;
       if (wrapper.getPhoto() != null) {
@@ -1231,6 +1272,7 @@ public class TGMessageRich extends TGMessage implements MediaWrapper.OnClickList
         textY += label.getHeight() + Screen.dp(4f);
       }
       text.draw(c, x + padding, textY, null, 1f, textMediaReceiver);
+      addTextActions(view, text, null);
     }
   }
 
@@ -1438,18 +1480,28 @@ public class TGMessageRich extends TGMessage implements MediaWrapper.OnClickList
       if (collapsed) {
         int saveCount = c.save();
         if (c.clipRect(textX, textY, Math.min(textX + bodyWidth, x + width - Screen.dp(20f)), textY + bodyHeight)) {
-          content.drawChildren(view, c, textX, textY, receiver, textMediaReceiver, bodyHeight);
+          MessageContentAccessibility accessibility = view.getContentAccessibility();
+          if (accessibility != null) {
+            accessibility.withoutChildren(() -> content.drawChildren(view, c, textX, textY, receiver, textMediaReceiver, bodyHeight));
+          } else {
+            content.drawChildren(view, c, textX, textY, receiver, textMediaReceiver, bodyHeight);
+          }
         }
         c.restoreToCount(saveCount);
       } else {
         content.draw(view, c, textX, textY, receiver, textMediaReceiver);
         if (credit != null) {
           credit.draw(c, textX, textY + bodyHeight + (bodyHeight > 0 ? Screen.dp(4f) : 0), null, 1f, textMediaReceiver);
+          addTextActions(view, credit, null);
         }
         scope.drawn = true;
       }
       if (canExpand) {
         drawChevron(c, x + width - Screen.dp(14f), y + height - Screen.dp(12f), !collapsed, color);
+        if (view.getContentAccessibility() != null) {
+          addToggle(view, key, false, !collapsed, Lang.getString(R.string.vg_A11yQuote),
+            new Rect(x, collapsed ? y : y + height - collapseStripHeight(), x + width, y + height));
+        }
       }
     }
 
@@ -1503,6 +1555,11 @@ public class TGMessageRich extends TGMessage implements MediaWrapper.OnClickList
       int textY = y + (headerHeight - header.getHeight()) / 2;
       drawChevron(c, x + Screen.dp(7f), y + headerHeight / 2, expanded, decentColor());
       header.draw(c, x + Screen.dp(22f), textY, null, 1f, textMediaReceiver);
+      if (view.getContentAccessibility() != null) {
+        addToggle(view, details, details.isOpen, expanded, header.getAccessibilityLabel(Lang.getString(R.string.vg_A11yDetails)),
+          new Rect(x, y, x + width, y + headerHeight));
+        addTextActions(view, header, null);
+      }
       c.drawRect(x, y + headerHeight - Math.max(1, Screen.dp(.5f)), x + width, y + headerHeight, Paints.fillingPaint(ColorUtils.alphaColor(.2f, decentColor())));
       if (expanded) {
         content.draw(view, c, x, y + headerHeight + Screen.dp(4f), receiver, textMediaReceiver);
@@ -1535,18 +1592,29 @@ public class TGMessageRich extends TGMessage implements MediaWrapper.OnClickList
     static final class Cell {
       final TdApi.PageBlockTableCell cell;
       final @Nullable TextWrapper text;
+      /** Grid position: cells spanning several rows above shift the next cells of a row to the right */
+      final int column, row;
       int x, y, w, h;
 
-      Cell (TdApi.PageBlockTableCell cell, @Nullable TextWrapper text) {
+      Cell (TdApi.PageBlockTableCell cell, @Nullable TextWrapper text, int column, int row) {
         this.cell = cell;
         this.text = text;
+        this.column = column;
+        this.row = row;
+      }
+
+      int columnEnd (int columnCount) {
+        return Math.min(columnCount, column + Math.max(1, cell.colspan));
+      }
+
+      int rowEnd (int rowCount) {
+        return Math.min(rowCount, row + Math.max(1, cell.rowspan));
       }
     }
 
     final TdApi.PageBlockTable table;
     final Cell[][] cells;
-    final int columnCount;
-    int[] rowHeights;
+    final int columnCount, rowCount;
     int contentWidth, scrollX;
     int drawX, drawY;
     boolean isVisible;
@@ -1559,10 +1627,19 @@ public class TGMessageRich extends TGMessage implements MediaWrapper.OnClickList
       this.scrollX = Math.max(0, Math.min(getMaxScrollX(), scrollX));
     }
 
-    TableBlock (TdApi.PageBlockTable table, Cell[][] cells, int columnCount) {
+    private void scrollForAccessibility (MessageView view, int direction) {
+      if (isVisible && canInteract(this)) {
+        stopTableFling();
+        setScrollX(scrollX + direction * Math.max(1, width - Screen.dp(24f)));
+        view.invalidate();
+      }
+    }
+
+    TableBlock (TdApi.PageBlockTable table, Cell[][] cells, int columnCount, int rowCount) {
       this.table = table;
       this.cells = cells;
       this.columnCount = columnCount;
+      this.rowCount = rowCount;
     }
 
     private int[] naturalWidths;
@@ -1576,14 +1653,11 @@ public class TGMessageRich extends TGMessage implements MediaWrapper.OnClickList
       }
       int[] natural = new int[columnCount];
       for (Cell[] row : cells) {
-        int column = 0;
         for (Cell cell : row) {
-          int span = Math.max(1, cell.cell.colspan);
-          if (span == 1 && column < columnCount && cell.text != null) {
+          if (Math.max(1, cell.cell.colspan) == 1 && cell.text != null) {
             cell.text.prepare(Screen.dp(1000f));
-            natural[column] = Math.max(natural[column], cell.text.getWidth() + padding * 2);
+            natural[cell.column] = Math.max(natural[cell.column], cell.text.getWidth() + padding * 2);
           }
-          column += span;
         }
       }
       naturalWidths = natural;
@@ -1604,33 +1678,47 @@ public class TGMessageRich extends TGMessage implements MediaWrapper.OnClickList
         widths[i] = Math.max(minColumnWidth, Math.min(maxColumnWidth, natural[i]));
         total += widths[i];
       }
-      int y = 0;
-      rowHeights = new int[cells.length];
-      for (int rowIndex = 0; rowIndex < cells.length; rowIndex++) {
-        Cell[] row = cells[rowIndex];
-        int column = 0, x = 0, rowHeight = Screen.dp(20f);
-        for (Cell cell : row) {
-          int span = Math.max(1, cell.cell.colspan);
-          int w = 0;
-          for (int i = column; i < Math.min(columnCount, column + span); i++) {
-            w += widths[i];
-          }
-          cell.x = x;
-          cell.y = y;
-          cell.w = w;
-          if (cell.text != null) {
-            cell.text.prepare(Math.max(Screen.dp(16f), w - padding * 2));
-            rowHeight = Math.max(rowHeight, cell.text.getHeight() + padding * 2);
-          }
-          x += w;
-          column += span;
-        }
-        for (Cell cell : row) {
-          cell.h = rowHeight;
-        }
-        rowHeights[rowIndex] = rowHeight;
-        y += rowHeight;
+      final int[] columnX = new int[columnCount + 1];
+      for (int i = 0; i < columnCount; i++) {
+        columnX[i + 1] = columnX[i] + widths[i];
       }
+      // Heights: single-row cells first, then cells spanning several rows extend their last row when needed
+      final int[] rowHeights = new int[rowCount];
+      Arrays.fill(rowHeights, Screen.dp(20f));
+      for (int pass = 0; pass < 2; pass++) {
+        for (Cell[] row : cells) {
+          for (Cell cell : row) {
+            final int rowEnd = cell.rowEnd(rowCount);
+            if ((rowEnd - cell.row > 1) != (pass == 1)) {
+              continue;
+            }
+            cell.x = columnX[cell.column];
+            cell.w = columnX[cell.columnEnd(columnCount)] - cell.x;
+            if (cell.text != null) {
+              cell.text.prepare(Math.max(Screen.dp(16f), cell.w - padding * 2));
+            }
+            int cellHeight = cell.text != null ? cell.text.getHeight() + padding * 2 : 0;
+            int spanned = 0;
+            for (int i = cell.row; i < rowEnd; i++) {
+              spanned += rowHeights[i];
+            }
+            if (cellHeight > spanned) {
+              rowHeights[rowEnd - 1] += cellHeight - spanned;
+            }
+          }
+        }
+      }
+      final int[] rowY = new int[rowCount + 1];
+      for (int i = 0; i < rowCount; i++) {
+        rowY[i + 1] = rowY[i] + rowHeights[i];
+      }
+      for (Cell[] row : cells) {
+        for (Cell cell : row) {
+          cell.y = rowY[cell.row];
+          cell.h = rowY[cell.rowEnd(rowCount)] - cell.y;
+        }
+      }
+      final int y = rowY[rowCount];
       width = Math.min(maxWidth, total);
       contentWidth = total;
       height = y + (contentWidth > width ? Screen.dp(SCROLLBAR_SPACE) : 0);
@@ -1648,6 +1736,15 @@ public class TGMessageRich extends TGMessage implements MediaWrapper.OnClickList
       final int ox = x - scrollX;
       final int maxScrollX = getMaxScrollX();
       final int tableHeight = height - (maxScrollX > 0 ? Screen.dp(SCROLLBAR_SPACE) : 0);
+      MessageContentAccessibility accessibility = view.getContentAccessibility();
+      Rect accessibilityClip = accessibility != null ? new Rect(x, y, x + width, y + tableHeight) : null;
+      if (accessibility != null && maxScrollX > 0) {
+        int forward = AccessibilityNodeInfoCompat.ACTION_SCROLL_FORWARD;
+        int backward = AccessibilityNodeInfoCompat.ACTION_SCROLL_BACKWARD;
+        accessibility.add(table, Lang.getString(R.string.vg_A11yTable), accessibilityClip, MessageContentAccessibility.NO_CHECK_STATE,
+          scrollX < maxScrollX ? forward : 0, scrollX < maxScrollX ? liveAccessibilityAction(() -> scrollForAccessibility(view, 1)) : null,
+          scrollX > 0 ? backward : 0, scrollX > 0 ? liveAccessibilityAction(() -> scrollForAccessibility(view, -1)) : null);
+      }
       int saveCount = c.save();
       c.clipRect(x, y, x + width, y + height);
       for (int rowIndex = 0; rowIndex < cells.length; rowIndex++) {
@@ -1659,7 +1756,7 @@ public class TGMessageRich extends TGMessage implements MediaWrapper.OnClickList
           }
           if (cell.cell.isHeader) {
             c.drawRect(left, top, left + cell.w, top + cell.h, Paints.fillingPaint(ColorUtils.alphaColor(.07f, textColor())));
-          } else if (table.isStriped && rowIndex % 2 == 1) {
+          } else if (table.isStriped && cell.row % 2 == 1) {
             c.drawRect(left, top, left + cell.w, top + cell.h, Paints.fillingPaint(ColorUtils.alphaColor(.04f, textColor())));
           }
           if (cell.text != null) {
@@ -1682,28 +1779,27 @@ public class TGMessageRich extends TGMessage implements MediaWrapper.OnClickList
               }
             }
             cell.text.draw(c, textX, textY, null, 1f, textMediaReceiver);
+            if (accessibilityClip != null) {
+              addTextActions(view, cell.text, accessibilityClip);
+            }
           }
         }
       }
-      // Grid
+      // Grid: each cell draws its top and leading edges, so lines don't cross merged cells
       Paint borderPaint = Paints.fillingPaint(borderColor);
-      int lineY = y;
-      for (int rowIndex = 0; rowIndex <= cells.length; rowIndex++) {
-        if (table.isBordered || (rowIndex > 0 && rowIndex < cells.length)) {
-          c.drawRect(x, lineY - (rowIndex == cells.length ? stroke : 0), x + width, lineY + (rowIndex == cells.length ? 0 : stroke), borderPaint);
-        }
-        if (rowIndex < cells.length) {
-          lineY += rowHeights[rowIndex];
-        }
-      }
       for (Cell[] row : cells) {
-        for (int i = 0; i < row.length; i++) {
-          Cell cell = row[i];
-          int left = ox + cell.x;
-          if (i > 0) {
-            c.drawRect(left, y + cell.y, left + stroke, y + cell.y + cell.h, borderPaint);
+        for (Cell cell : row) {
+          int left = ox + cell.x, top = y + cell.y;
+          if (cell.row > 0 || table.isBordered) {
+            c.drawRect(left, top, left + cell.w, top + stroke, borderPaint);
+          }
+          if (cell.column > 0) {
+            c.drawRect(left, top, left + stroke, top + cell.h, borderPaint);
           }
         }
+      }
+      if (table.isBordered) {
+        c.drawRect(x, y + tableHeight - stroke, x + width, y + tableHeight, borderPaint);
       }
       if (table.isBordered) {
         c.drawRect(x, y, x + stroke, y + tableHeight, borderPaint);
@@ -1743,6 +1839,16 @@ public class TGMessageRich extends TGMessage implements MediaWrapper.OnClickList
     @Override
     void draw (MessageView view, Canvas c, int x, int y, ComplexReceiver receiver, ComplexReceiver textMediaReceiver) {
       mosaic.draw(view, c, x, y, receiver, false);
+      MessageContentAccessibility accessibility = view.getContentAccessibility();
+      if (accessibility != null) {
+        mosaic.collectAccessibility((media, bounds) -> accessibility.add(media,
+          Lang.getString(media.getVideo() != null ? R.string.Video : media.getAnimation() != null ? R.string.Gif : R.string.Photo),
+          bounds, MessageContentAccessibility.NO_CHECK_STATE, liveAccessibilityAction(() -> {
+            if (canInteract(mosaic)) {
+              media.getFileProgress().performClick(view, bounds.centerX(), bounds.centerY());
+            }
+          }), null));
+      }
     }
   }
 
@@ -1766,6 +1872,17 @@ public class TGMessageRich extends TGMessage implements MediaWrapper.OnClickList
     void draw (MessageView view, Canvas c, int x, int y, ComplexReceiver receiver, ComplexReceiver textMediaReceiver) {
       long key = FILE_KEY_OFFSET + index;
       component.draw(view, c, x, y, receiver.getPreviewReceiver(key), receiver.getImageReceiver(key), getContentBackgroundColor(), getContentReplaceColor(), 1f, 0f);
+      MessageContentAccessibility accessibility = view.getContentAccessibility();
+      if (accessibility != null) {
+        accessibility.add(component, Lang.getString(R.string.File), new Rect(x, y, x + width, y + height),
+          MessageContentAccessibility.NO_CHECK_STATE, liveAccessibilityAction(() -> {
+            if (canInteract(this)) {
+              if (component.getFileProgress().performClick(view)) {
+                performClickSoundFeedback();
+              }
+            }
+          }), null);
+      }
     }
   }
 
@@ -1791,6 +1908,15 @@ public class TGMessageRich extends TGMessage implements MediaWrapper.OnClickList
     @Override
     void draw (MessageView view, Canvas c, int x, int y, ComplexReceiver receiver, ComplexReceiver textMediaReceiver) {
       keyboard.draw(view, c, x, y);
+      MessageContentAccessibility accessibility = view.getContentAccessibility();
+      if (accessibility != null) {
+        keyboard.collectAccessibility((button, label, bounds) -> accessibility.add(button, label, bounds,
+          MessageContentAccessibility.NO_CHECK_STATE, liveAccessibilityAction(() -> {
+            if (canInteract(this)) {
+              button.performAccessibilityClick(view);
+            }
+          }), null));
+      }
     }
   }
 

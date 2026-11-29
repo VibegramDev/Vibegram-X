@@ -71,6 +71,7 @@ public class TdlibSettingsManager implements CleanupStartupDelegate {
   private static final String DISMISS_MESSAGE_PREFIX = "dismiss_pinned_";
   private static final String DISMISS_REQUESTS_PREFIX = "dismiss_requests_";
   private static final String FORUM_VIEW_PREFERENCE_PREFIX = "forum_view_";
+  private static final String FORUM_LAST_TOPIC_PREFIX = "forum_last_topic_";
   private static final String MONET_WALLPAPER_RESET_PREFIX = "monet_wallpaper_reset_";
 
   private static final String NOTIFICATION_GROUP_DATA_PREFIX = "notification_gdata_";
@@ -198,6 +199,7 @@ public class TdlibSettingsManager implements CleanupStartupDelegate {
       dismissPrefix,
       dismissReqPrefix,
       forumViewPrefix,
+      key(FORUM_LAST_TOPIC_PREFIX, accountId),
       monetWallpaperResetPrefix,
       notificationGroupDataPrefix,
       notificationDataPrefix,
@@ -208,6 +210,7 @@ public class TdlibSettingsManager implements CleanupStartupDelegate {
       callErrorPrefix
     }, editor);
     editor.apply();
+    tdlib.localPins().clear();
 
     _globalTheme = _globalThemeDaylight = _globalThemeNight = null;
     _notificationErrorCount = _callErrorCount = null;
@@ -308,21 +311,40 @@ public class TdlibSettingsManager implements CleanupStartupDelegate {
     return pendingInfo == null || Arrays.equals(Settings.instance().getLongArray(key(DISMISS_REQUESTS_PREFIX, tdlib.id()) + chatId), pendingInfo.userIds);
   }
 
-  // Topic view of a forum or a chat with a bot with topics, chosen by the user on this device:
-  // tabs on top, the topic list or tabs on the side. The layout set for the forum by its admins
-  // (supergroup.hasForumTabs) is ignored.
+  // A local choice overrides the layout advertised by the group or bot.
   public static final int FORUM_VIEW_TABS = 1;
   public static final int FORUM_VIEW_TOPICS = 2;
   public static final int FORUM_VIEW_SIDE_TABS = 3;
 
-  /** Whether topics open as tabs (on top or on the side); without a choice, {@code byDefault}. */
-  public boolean isForumViewTabs (long chatId, boolean byDefault) {
+  public int getForumView (long chatId) {
     int viewPreference = getForumViewPreference(chatId);
-    return viewPreference == 0 ? byDefault : viewPreference != FORUM_VIEW_TOPICS;
+    if (viewPreference != 0) return viewPreference;
+    TdApi.UserTypeBot bot = tdlib.chatBotType(chatId);
+    if (bot != null && bot.hasTopics) {
+      return bot.hasTopicSidebar ? FORUM_VIEW_SIDE_TABS : FORUM_VIEW_TABS;
+    }
+    TdApi.Supergroup group = tdlib.chatToSupergroup(chatId);
+    if (group != null && group.isForum) {
+      if (group.hasForumSidebar) return FORUM_VIEW_SIDE_TABS;
+      if (group.hasForumTabs) return FORUM_VIEW_TABS;
+    }
+    return FORUM_VIEW_TOPICS;
+  }
+
+  public boolean isForumViewTabs (long chatId) {
+    return getForumView(chatId) != FORUM_VIEW_TOPICS;
   }
 
   public void setForumViewPreference (long chatId, int viewPreference) {
     Settings.instance().putInt(key(FORUM_VIEW_PREFERENCE_PREFIX, tdlib.id()) + chatId, viewPreference);
+  }
+
+  public int getLastForumTopic (long chatId, boolean bot) {
+    return Settings.instance().getInt(key(FORUM_LAST_TOPIC_PREFIX, tdlib.id()) + chatId, bot ? 0 : 1);
+  }
+
+  public void setLastForumTopic (long chatId, int topicId) {
+    Settings.instance().putInt(key(FORUM_LAST_TOPIC_PREFIX, tdlib.id()) + chatId, topicId);
   }
 
   public int getForumViewPreference (long chatId) {

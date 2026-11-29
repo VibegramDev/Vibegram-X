@@ -158,7 +158,7 @@ public class MainActivity extends BaseActivity implements GlobalAccountListener,
     Intent intent = getIntent();
     if (intent != null && (savedInstanceState != null ||
       (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0)) {
-      Intents.removeCallBackToken(intent);
+      Intents.removeNotificationIntentToken(intent);
     }
 
     Crash crash = TdlibManager.instance().getRecoveryCrashInfo();
@@ -459,7 +459,7 @@ public class MainActivity extends BaseActivity implements GlobalAccountListener,
         if (c != null && c.isSameAccount(account) && c.isUnauthorized() && c instanceof PhoneController && !((PhoneController) c).isAccountAdd())
           return;
       }
-      PhoneController c = new PhoneController(this, account.tdlib());
+      PhoneController c = PhoneController.forLogin(this, account.tdlib());
       navigation.setControllerAnimated(c, true, false);
       return;
     }
@@ -677,12 +677,12 @@ public class MainActivity extends BaseActivity implements GlobalAccountListener,
     ViewController<?> c = generateUnauthorizedController(account.tdlib());
     if (c != null) {
       navigation.initController(c);
-      c = new PhoneController(this, account.tdlib());
+      c = PhoneController.forLogin(this, account.tdlib());
       navigation.insertController(c, 0);
       return;
     }
     if (IntroController.isIntroAttemptedButFailed() || !IntroController.hasDefaultGlConfig()) {
-      navigation.initController(new PhoneController(this, account.tdlib()));
+      navigation.initController(PhoneController.forLogin(this, account.tdlib()));
     } else {
       navigation.initController(new IntroController(this, account.tdlib()));
     }
@@ -921,20 +921,17 @@ public class MainActivity extends BaseActivity implements GlobalAccountListener,
     }
 
     if (action.startsWith(Intents.ACTION_OPEN_MAIN)) {
-      int accountId = intent.getIntExtra("account_id", TdlibAccount.NO_ID);
-      if (accountId == TdlibAccount.NO_ID) {
+      TdlibManager manager = TdlibManager.instance();
+      int accountId = intent.getIntExtra(Intents.KEY_ACCOUNT_ID, TdlibAccount.NO_ID);
+      if (!manager.hasAccount(accountId)) {
         if (action.length() > Intents.ACTION_OPEN_MAIN.length() + 1) {
-          accountId = StringUtils.parseInt(action.substring(Intents.ACTION_OPEN_MAIN.length() + 1));
-          if (!TdlibManager.instance().hasAccount(accountId)) {
-            accountId = TdlibAccount.NO_ID;
-          }
+          accountId = StringUtils.parseInt(action.substring(Intents.ACTION_OPEN_MAIN.length() + 1), TdlibAccount.NO_ID);
         }
-        if (accountId == TdlibAccount.NO_ID) {
-          accountId = TdlibManager.instance().currentAccount().id;
+        if (!manager.hasAccount(accountId)) {
+          accountId = manager.currentAccount().id;
         }
-        Log.w("Received unknown accountId: %s", action);
       }
-      Tdlib tdlib = TdlibManager.instanceForAccountId(accountId).account(accountId).tdlib();
+      Tdlib tdlib = manager.account(accountId).tdlib();
       tdlib.awaitInitialization(() -> {
         tdlib.incrementUiReferenceCount();
         handler.post(() -> {
@@ -947,8 +944,12 @@ public class MainActivity extends BaseActivity implements GlobalAccountListener,
 
     if (action.startsWith(Intents.ACTION_OPEN_OAUTH)) {
       // «Login Request» notification: the confirmation sheet of that account.
-      final int accountId = intent.getIntExtra("account_id", TdlibAccount.NO_ID);
-      final String oauthUrl = intent.getStringExtra("oauth_url");
+      if (!Intents.isNotificationIntentTrusted(intent)) {
+        return false;
+      }
+      Intents.removeNotificationIntentToken(intent);
+      final int accountId = intent.getIntExtra(Intents.KEY_ACCOUNT_ID, TdlibAccount.NO_ID);
+      final String oauthUrl = intent.getStringExtra(Intents.KEY_OAUTH_URL);
       if (accountId == TdlibAccount.NO_ID || StringUtils.isEmpty(oauthUrl) || !TdlibManager.instance().hasAccount(accountId)) {
         return false;
       }
@@ -1047,7 +1048,7 @@ public class MainActivity extends BaseActivity implements GlobalAccountListener,
       int accountId = intent.getIntExtra(Intents.KEY_ACCOUNT_ID, TdlibAccount.NO_ID);
       long userId = intent.getLongExtra(Intents.KEY_USER_ID, 0);
       if (accountId == TdlibAccount.NO_ID || userId == 0 ||
-        !Intents.isCallBackTrusted(intent) || !TdlibManager.instance().hasAccount(accountId)) {
+        !Intents.isNotificationIntentTrusted(intent) || !TdlibManager.instance().hasAccount(accountId)) {
         return false;
       }
       if (getActivityState() == UI.State.RESUMED) {

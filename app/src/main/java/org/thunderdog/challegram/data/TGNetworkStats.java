@@ -301,7 +301,7 @@ public class TGNetworkStats {
     };
 
     Arrays.sort(entries, (o1, o2) -> {
-      long t1 = target[IN][o1] + target[OUT][o2];
+      long t1 = target[IN][o1] + target[OUT][o1];
       long t2 = target[IN][o2] + target[OUT][o2];
       return t1 < t2 ? 1 : t1 > t2 ? -1 : 0;
     });

@@ -82,6 +82,12 @@ public final class LocalPinnedChats {
     }
   }
 
+  /** Forgets the pins of the account: on log out they must not go to the next user of this account slot. */
+  synchronized void clear () {
+    cache.clear();
+    Settings.instance().pmc().removeByPrefix(KEY_PREFIX + accountId + "_");
+  }
+
   /** @return rank of the pin, or 0 when the chat is not pinned locally */
   private static long rankOf (long[] pins, long chatId) {
     for (int i = 0; i < pins.length; i += 2) {

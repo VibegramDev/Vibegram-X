@@ -25,7 +25,7 @@ baseline_arrow_back_24	ic_ab_back	high	media viewer back button (action bar back
 baseline_arrow_downward_24	pagedown	high	chat scroll-to-bottom floating button (TG pagedown chevron 17x10dp, different shape)
 baseline_arrow_forward_24	msg_arrow_forward	high	next/continue FAB (password, name, language); TG DialogsActivity write button next = msg_arrow_forward
 baseline_arrow_upward_18	-	low	media viewer receiver-row default icon (18dp); no 18dp up arrow in TG; nearest msg_mini_upload (16dp, tray) – not same meaning
-baseline_arrow_upward_24	msg_archive_hide	medium	used for "Hide archive" in archive menu (TG msg_archive_hide) and paint mode Arrow (TG photo_arrowshape); split role
+baseline_arrow_upward_24	msg_archive_hide	medium	"Hide archive" in archive menu (TG msg_archive_hide); paint mode Arrow uses baseline_north_east_24
 baseline_assignment_24	-	low	chat-folder icon "Setup"; no folder icons in TG Android; nearest clipboard glyph msg_log
 baseline_at_16	mentionchatslist	high	unread mention badge in chat list/topic list (TG dialogs_mentionDrawable, 16dp)
 baseline_auto_delete_24	msg_clear_recent	high	"Clear recent emoji" confirm; TG ClearRecentHistory uses msg_clear_recent
@@ -269,6 +269,7 @@ baseline_music_note_16	files_music	medium	audio emoji in chat preview; scale 28-
 baseline_music_note_24	files_music	medium	music (privacy audio, shared music tab, folder Note); TG attach Music note (28dp); search_music_filled is headphones
 baseline_music_note_48	files_music	medium	player album-art placeholder; scale 28->48
 baseline_music_note_96	files_music	medium	empty music list illustration; scale 28->96
+baseline_north_east_24	photo_arrowshape	high	paint mode Arrow (TG photo_arrowshape vector)
 baseline_notification_important_14	msg_notifications	low	notification-problem badge; TG has no bell-with-! ; plain bell, scale
 baseline_notification_important_24	msg_notifications	low	notification error state in settings; no bell-with-! in TG
 baseline_notifications_24	msg_unmute	medium	used as Unmute/Enable notifications action (topics, bulk unmute); TG unmute=speaker; for bell meaning use msg_notifications/msg2_notifications

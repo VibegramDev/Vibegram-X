@@ -639,6 +639,7 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
   }
 
   public void destroy (ViewController<?> context) {
+    tdlib.trackVisibleForumChat(this, 0);
     resetScroll();
     returnToMessageIds = null;
     returnToStates = null;
@@ -843,6 +844,7 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
         loadFromStart();
       }
     }
+    updateVisibleForumChat(isFocused);
     messageViewer = tdlib.ui().attachViewportToRecyclerView(loader.viewport(), controller.getMessagesView(), new TdlibUi.MessageViewCallback() {
       @Override
       public void onSponsoredMessageViewed (TdlibMessageViewer.Viewport viewport, View view, TdApi.SponsoredMessage sponsoredMessage, long flags, long viewId, boolean allowRequest) {
@@ -1456,7 +1458,7 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
         topEndReached = true;
       } else if (!items.isEmpty()) {
         final int accountId = tdlib.id();
-        Settings.SavedMessageId messageId = Settings.instance().getScrollMessageId(accountId, loader.getChatId(), loader.getMessageTopicId());
+        Settings.SavedMessageId messageId = Settings.instance().getScrollMessageId(accountId, loader.getChatId(), loader.getPositionTopicId());
         if (messageId != null && messageId.topEndMessageId != 0) {
           TGMessage topMessage = items.get(items.size() - 1);
           topEndReached = topMessage.isDescendantOrSelf(messageId.topEndMessageId);
@@ -2801,7 +2803,14 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
     if (Log.isEnabled(Log.TAG_MESSAGES_LOADER)) {
       Log.i(Log.TAG_MESSAGES_LOADER, "MessagesManager checkFocus parentFocused:%b, parentPaused:%b, isFocused:%b, passcodeShowing:%b", parentFocused, parentPaused, isFocused, passcodeShowing);
     }
-    setFocused(parentFocused && !parentPaused && !passcodeShowing);
+    boolean focused = parentFocused && !parentPaused && !passcodeShowing;
+    updateVisibleForumChat(focused);
+    setFocused(focused);
+  }
+
+  private void updateVisibleForumChat (boolean focused) {
+    boolean visible = focused && !parentHidden && !inSpecialMode() && !controller.inPreviewMode() && !controller.isInForceTouchMode();
+    tdlib.trackVisibleForumChat(this, visible ? loader.getChatId() : 0);
   }
 
   public boolean needRemoveDuplicates () {
@@ -2977,7 +2986,7 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
     if (scrollChatId != 0) {
       final int accountId = tdlib.id();
       final long chatId = loader.getChatId();
-      final TdApi.MessageTopic topicId = loader.getMessageTopicId();
+      final TdApi.MessageTopic topicId = loader.getPositionTopicId();
       Settings.SavedMessageId savedMessageId = new Settings.SavedMessageId(
         new MessageId(scrollMessageChatId, scrollMessageId, scrollMessageOtherIds),
         scrollOffsetInPixels,
@@ -3046,7 +3055,7 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
   @Nullable Settings.MessageState[] findKeptStates () {
     // Kept with the position of the chat, for the messages that it loads first
     final Settings.SavedMessageId saved = isEventLog() ? null : Settings.instance()
-      .getScrollMessageId(tdlib.id(), loader.getChatId(), loader.getMessageTopicId());
+      .getScrollMessageId(tdlib.id(), loader.getChatId(), loader.getPositionTopicId());
     return saved != null ? saved.states : null;
   }
 
@@ -3492,7 +3501,7 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
     }
     if (highlightMode == HIGHLIGHT_MODE_POSITION_RESTORE) {
       final int accountId = tdlib.id();
-      Settings.SavedMessageId messageId = Settings.instance().getScrollMessageId(accountId, loader.getChatId(), loader.getMessageTopicId());
+      Settings.SavedMessageId messageId = Settings.instance().getScrollMessageId(accountId, loader.getChatId(), loader.getPositionTopicId());
       int offset = messageId != null ? messageId.offsetPixels - scrollMessage.getExtraPadding() : 0;
       this.returnToMessageIds = messageId != null ? messageId.returnToMessageIds : null;
       this.returnToStates =
@@ -3794,13 +3803,17 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
             !chat.lastMessage.isOutgoing;
   }
 
-  public static int getAnchorHighlightMode (int accountId, TdApi.Chat chat, @Nullable ThreadInfo threadInfo) {
+  private static @Nullable TdApi.MessageTopic positionTopicId (@Nullable ThreadInfo threadInfo, @Nullable TdApi.MessageTopic topicId) {
+    return threadInfo != null ? threadInfo.getMessageTopicId() : topicId;
+  }
+
+  public static int getAnchorHighlightMode (int accountId, TdApi.Chat chat, @Nullable ThreadInfo threadInfo, @Nullable TdApi.MessageTopic topicId) {
     if (chat == null) {
       return HIGHLIGHT_MODE_NONE;
     }
     boolean canGoUnread = canGoUnread(chat, threadInfo);
     Settings.SavedMessageId messageId = Settings.instance().getScrollMessageId(accountId, chat.id,
-      threadInfo != null ? threadInfo.getMessageTopicId() : null
+      positionTopicId(threadInfo, topicId)
     );
     boolean preferUnreadFirst = messageId == null || messageId.readFully;
     if (preferUnreadFirst) {
@@ -3820,11 +3833,11 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
     return HIGHLIGHT_MODE_NONE;
   }
 
-  public static MessageId getAnchorMessageId (int accountId, TdApi.Chat chat, @Nullable ThreadInfo threadInfo, int anchorMode) {
+  public static MessageId getAnchorMessageId (int accountId, TdApi.Chat chat, @Nullable ThreadInfo threadInfo, @Nullable TdApi.MessageTopic topicId, int anchorMode) {
     switch (anchorMode) {
       case HIGHLIGHT_MODE_POSITION_RESTORE: {
         Settings.SavedMessageId messageId = Settings.instance().getScrollMessageId(
-          accountId, chat.id, threadInfo != null ? threadInfo.getMessageTopicId() : null
+          accountId, chat.id, positionTopicId(threadInfo, topicId)
         );
         return messageId != null && messageId.id.getMessageId() != 0 ? messageId.id : null;
       }
@@ -4133,10 +4146,14 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
       ((TdApi.MessageTopicForum) topicId).forumTopicId == forumTopicId;
   }
 
-  private void showPendingMessage (TdApi.UpdatePendingMessage update) {
+  /** Each update of the draft extends its life; the draft that stopped updating disappears. */
+  private void schedulePendingMessageTimeout () {
     UI.removePendingRunnable(pendingMessageTimeout);
     UI.post(pendingMessageTimeout,
       TimeUnit.SECONDS.toMillis(tdlib.options().pendingTextMessagePeriod));
+  }
+
+  private void showPendingMessage (TdApi.UpdatePendingMessage update) {
     int index = pendingMessage != null ? adapter.indexOfMessageContainer(PENDING_MESSAGE_ID) : -1;
     if (index != -1 && pendingMessageForumTopicId == update.forumTopicId &&
       pendingMessageDraftId == update.draftId) {
@@ -4146,8 +4163,10 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
       // The message is created anew when its content can't be replaced in place
       pendingMessage = adapter.getMessage(index);
       controller.setPendingMessageCanStop(update.canStop);
+      schedulePendingMessageTimeout();
       return;
     }
+    // Removes the previous draft together with its timer
     removePendingMessage();
     TdApi.Message message = new TdApi.Message();
     message.chatId = update.chatId;
@@ -4169,6 +4188,7 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
     pendingMessageKeepOnStop = update.keepOnStop;
     controller.setPendingMessageCanStop(update.canStop);
     updateNewMessage(parsedMessage);
+    schedulePendingMessageTimeout();
   }
 
   /** The Stop button: the draft is removed unless the bot asked to keep it. */

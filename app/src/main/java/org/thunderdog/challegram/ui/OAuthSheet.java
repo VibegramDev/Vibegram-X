@@ -32,7 +32,6 @@ import androidx.core.app.NotificationManagerCompat;
 
 import org.drinkless.tdlib.TdApi;
 import org.thunderdog.challegram.BaseActivity;
-import org.thunderdog.challegram.MainActivity;
 import org.thunderdog.challegram.R;
 import org.thunderdog.challegram.core.Lang;
 import org.thunderdog.challegram.navigation.ViewController;
@@ -91,15 +90,8 @@ public final class OAuthSheet {
         } catch (Throwable ignored) { }
       }
     }
-    Intent intent = new Intent(context, MainActivity.class);
-    Intents.secureIntent(intent, true);
-    intent.setAction(Intents.ACTION_OPEN_OAUTH + "." + tdlib.id() + "." + Math.random());
-    intent.putExtra("account_id", tdlib.id());
-    intent.putExtra("oauth_url", update.url);
-    int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-      flags |= PendingIntent.FLAG_IMMUTABLE;
-    }
+    Intent intent = Intents.valueOfOAuthNotification(tdlib.id(), update.url);
+    int flags = PendingIntent.FLAG_ONE_SHOT | Intents.mutabilityFlags(false);
     final int notificationId = NOTIFICATION_ID_BASE - tdlib.id();
     PendingIntent contentIntent = PendingIntent.getActivity(context, notificationId, intent, flags);
     String domain = StringUtils.isEmpty(update.domain) ? "—" : update.domain;
@@ -125,10 +117,6 @@ public final class OAuthSheet {
     } catch (SecurityException ignored) {
       // POST_NOTIFICATIONS not granted
     }
-  }
-
-  public static void cancelNotification (int accountId) {
-    NotificationManagerCompat.from(AppContext.get()).cancel(NOTIFICATION_ID_BASE - accountId);
   }
 
   // Request
@@ -182,7 +170,6 @@ public final class OAuthSheet {
 
   /** OAuth request (notification tap or a tg://oauth link from outside of the app). */
   public static void openOauthLink (@NonNull ViewController<?> context, @NonNull Tdlib tdlib, @NonNull String url, boolean external) {
-    cancelNotification(tdlib.id());
     tdlib.send(new TdApi.GetOauthLinkInfo(url, ""), (info, error) -> UI.post(() -> {
       if (context.isDestroyed()) {
         return;
@@ -343,8 +330,7 @@ public final class OAuthSheet {
       items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.vg_BotAuthInfo));
     }
     if (request.requestWriteAccess) {
-      request.allowWriteAccess = true;
-      items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_vgOAuthAllowMessages, 0, R.string.vg_BotAuthAllowMessages, R.id.btn_vgOAuthAllowMessages, true));
+      items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_vgOAuthAllowMessages, 0, R.string.vg_BotAuthAllowMessages, R.id.btn_vgOAuthAllowMessages, request.allowWriteAccess));
       items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, Lang.getString(R.string.vg_BotAuthAllowMessagesInfo, tdlib.cache().userName(request.botUserId)), false));
     }
     items.add(new ListItem(ListItem.TYPE_M3_BUTTON, R.id.btn_vgOAuthLogin, 0, R.string.vg_BotAuthLogin));

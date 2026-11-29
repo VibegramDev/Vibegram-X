@@ -175,7 +175,9 @@ public class StarsController extends RecyclerViewController<Void> implements Vie
 
   @Override
   public void onClick (View v) {
-    if (v.getId() == R.id.btn_vgStarsBuy) {
+    if (v.getId() == R.id.btn_vgStarsRetry) {
+      transactions.retryPage();
+    } else if (v.getId() == R.id.btn_vgStarsBuy) {
       StarsBuySheet.show(this, tdlib, null);
     } else if (v.getId() == R.id.btn_vgStarsRevenue) {
       BotStarsController c = new BotStarsController(context, tdlib);

@@ -37,7 +37,7 @@ public final class ForumTopicList implements ChatListener, MessageListener {
   private int pinnedOrderRevision;
   private long offsetMessageId;
   private boolean hasMore, loading, loadedContinuation, refreshPending, reopenPending;
-  private boolean loadFailed, failedFirstPage;
+  private boolean loadFailed, failedFirstPage, reachedEnd;
   private @Nullable Map<Integer, TdApi.ForumTopic> unseenOnReopen;
   private volatile boolean destroyed;
   private volatile int clientGeneration;
@@ -85,7 +85,7 @@ public final class ForumTopicList implements ChatListener, MessageListener {
     clearItems();
     offsetDate = offsetForumTopicId = 0;
     offsetMessageId = 0;
-    hasMore = loading = loadedContinuation = refreshPending = reopenPending = loadFailed = false;
+    hasMore = loading = loadedContinuation = refreshPending = reopenPending = loadFailed = reachedEnd = false;
     publish();
     tdlib.awaitInitialization(() -> UI.post(() -> {
       if (!isStale(generation) && hasListeners() && tdlib.isAuthorized()) {
@@ -126,8 +126,20 @@ public final class ForumTopicList implements ChatListener, MessageListener {
     return snapshot;
   }
 
+  public TdApi.ForumTopic visibleTopic (int id) {
+    if (id <= 0) return null;
+    for (TdApi.ForumTopic topic : snapshot) {
+      if (topic.info.forumTopicId == id) return topic.info.isHidden ? null : topic;
+    }
+    return null;
+  }
+
   public boolean canLoadMore () {
     return !destroyed && hasMore;
+  }
+
+  public boolean isKnownEmpty () {
+    return !destroyed && reachedEnd && !loading && !loadFailed && !hasMore && snapshot.isEmpty();
   }
 
   public boolean isLoading () {
@@ -208,12 +220,13 @@ public final class ForumTopicList implements ChatListener, MessageListener {
             offsetDate = page.nextOffsetDate;
             offsetMessageId = page.nextOffsetMessageId;
             offsetForumTopicId = page.nextOffsetForumTopicId;
-            hasMore = page.topics.length > 0 && (offsetDate != 0 || offsetMessageId != 0 || offsetForumTopicId != 0) &&
+            reachedEnd = page.topics.length == 0 || (offsetDate == 0 && offsetMessageId == 0 && offsetForumTopicId == 0);
+            hasMore = !reachedEnd &&
               (offsetDate != date || offsetMessageId != messageId || offsetForumTopicId != topicId);
             loadedContinuation |= !firstPage;
             if (!hasMore && unseenOnReopen != null) {
               // A repeated cursor stops pagination, but does not prove absence.
-              if (page.topics.length == 0 || (offsetDate == 0 && offsetMessageId == 0 && offsetForumTopicId == 0)) {
+              if (reachedEnd) {
                 for (Map.Entry<Integer, TdApi.ForumTopic> unseen : unseenOnReopen.entrySet()) {
                   int id = unseen.getKey();
                   if (topics.get(id) == unseen.getValue()) {
@@ -321,8 +334,7 @@ public final class ForumTopicList implements ChatListener, MessageListener {
     }
     TdApi.ForumTopic before = topics.get(id);
     int generation = clientGeneration;
-    tdlib.client().send(new TdApi.GetForumTopic(chatId, id), result -> {
-      TdApi.ForumTopic fresh = result instanceof TdApi.ForumTopic ? (TdApi.ForumTopic) result : null;
+    tdlib.topics().refreshTopic(chatId, id, fresh -> {
       if (fresh != null && !isStale(generation)) {
         tdlib.topics().putTopic(chatId, fresh);
       }

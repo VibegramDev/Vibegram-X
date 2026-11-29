@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Vibegram X: accessibility strings of the M3 navigation dock (not in the cloud language pack). -->
 <resources>
+  <string name="vg_A11yRevealSpoiler">Reveal spoiler</string>
+  <string name="vg_A11yQuote">Quote</string>
+  <string name="vg_A11yDetails">Details</string>
+  <string name="vg_A11yTable">Table</string>
+  <string name="vg_A11yExpand">Expand %1$s</string>
+  <string name="vg_A11yCollapse">Collapse %1$s</string>
   <string name="vg_TabRole">Tab</string>
   <plurals name="vg_UnreadBadge">
     <item quantity="one">%d unread</item>

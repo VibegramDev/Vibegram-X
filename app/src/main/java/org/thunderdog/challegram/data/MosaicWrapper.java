@@ -1237,6 +1237,22 @@ public class MosaicWrapper implements FactorAnimator.Target, ComplexReceiver.Key
     }
   }
 
+  interface AccessibilityItemConsumer {
+    void accept (MediaWrapper item, android.graphics.Rect bounds);
+  }
+
+  void collectAccessibility (AccessibilityItemConsumer out) {
+    if (mosaicItems == null) {
+      return;
+    }
+    for (MosaicItemInfo item : mosaicItems) {
+      if (item.getAlpha() > 0 && item.target.getPreviewReceiverReference() != null && item.target.getTargetReceiverReference() != null) {
+        int x = lastStartX + item.getX(), y = lastStartY + item.getY();
+        out.accept(item.target, new android.graphics.Rect(x, y, x + item.getWidth(), y + item.getHeight()));
+      }
+    }
+  }
+
   private int lastStartX, lastStartY;
 
   public <T extends View & DrawableProvider> void draw (T view, Canvas c, int startX, int startY, ComplexReceiver complexReceiver, boolean needSeparators) {

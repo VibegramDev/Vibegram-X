@@ -57,8 +57,7 @@ public final class DictationRecorder {
   }
 
   /**
-   * One recording. Owned by its capture thread: a new recording can start while the previous thread is still
-   * closing the microphone, so nothing is shared between them.
+   * One recording, owned by its capture thread. Its samples remain independent of later recordings.
    */
   private static final class Session {
     final Listener listener;
@@ -79,22 +78,25 @@ public final class DictationRecorder {
 
   private final Object lock = new Object();
   private @Nullable Session current;
+  /** Includes stop() until the capture thread has released AudioRecord. Guarded by lock. */
+  private boolean capturing;
 
   private DictationRecorder () { }
 
   public boolean isRecording () {
     synchronized (lock) {
-      return current != null;
+      return current != null || capturing;
     }
   }
 
   public void start (Listener listener) {
     synchronized (lock) {
-      if (current != null) {
+      if (current != null || capturing) {
         return;
       }
       final Session session = new Session(listener);
       current = session;
+      capturing = true;
       new Thread(() -> capture(session), "VgDictation").start();
     }
   }
@@ -230,11 +232,17 @@ public final class DictationRecorder {
         });
       }
     } finally {
-      if (record != null) {
-        try {
-          record.stop();
-        } catch (Throwable ignored) { }
-        record.release();
+      try {
+        if (record != null) {
+          try {
+            record.stop();
+          } catch (Throwable ignored) { }
+          record.release();
+        }
+      } finally {
+        synchronized (lock) {
+          capturing = false;
+        }
       }
     }
     // The microphone is closed: hand the samples over if the recording was finished (not cancelled).

@@ -32,6 +32,7 @@ import org.thunderdog.challegram.R;
 import org.thunderdog.challegram.component.base.SettingView;
 import org.thunderdog.challegram.component.user.RemoveHelper;
 import org.thunderdog.challegram.core.Lang;
+import org.thunderdog.challegram.data.TD;
 import org.thunderdog.challegram.telegram.SessionListener;
 import org.thunderdog.challegram.telegram.Tdlib;
 import org.thunderdog.challegram.theme.ColorId;
@@ -271,7 +272,11 @@ public class SettingsSessionsController extends RecyclerViewController<Void> imp
           view.setData(Lang.getDuration((int) TimeUnit.DAYS.toSeconds(inactiveSessionTtlDays)));
         } else if (itemId == R.id.btn_loggedWebsites) {
           if (connectedWebsites == null) {
-            view.setData(R.string.LoadingInformation);
+            if (connectedWebsitesError != null) {
+              view.setData(connectedWebsitesError);
+            } else {
+              view.setData(R.string.LoadingInformation);
+            }
           } else if (connectedWebsites.websites.length == 0) {
             view.setData(R.string.ClearOtherWebSessionsHelp);
           } else {
@@ -419,18 +424,19 @@ public class SettingsSessionsController extends RecyclerViewController<Void> imp
   }
 
   private @Nullable TdApi.ConnectedWebsites connectedWebsites;
+  private @Nullable String connectedWebsitesError;
 
   private void requestConnectedWebsites () {
-    tdlib.send(new TdApi.GetConnectedWebsites(), (websites, error) -> {
+    tdlib.send(new TdApi.GetConnectedWebsites(), (websites, error) -> runOnUiThreadOptional(() -> {
+      // On error the last known list stays; without one the row shows the error until the next focus retries.
       if (websites != null) {
-        runOnUiThreadOptional(() -> {
-          this.connectedWebsites = websites;
-          if (adapter != null) {
-            adapter.updateValuedSettingById(R.id.btn_loggedWebsites);
-          }
-        });
+        this.connectedWebsites = websites;
       }
-    });
+      this.connectedWebsitesError = error != null ? TD.toErrorString(error) : null;
+      if (adapter != null) {
+        adapter.updateValuedSettingById(R.id.btn_loggedWebsites);
+      }
+    }));
   }
 
   @Override

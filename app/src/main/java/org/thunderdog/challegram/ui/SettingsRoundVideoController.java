@@ -260,7 +260,7 @@ public class SettingsRoundVideoController extends RecyclerViewController<Void> i
     } else if (id == R.id.btn_vgRoundBitrate) {
       showIntOptions(R.id.btn_vgRoundBitrate, RoundVideoQuality.SETTINGS_BITRATE_OPTIONS_KBPS, true, Settings.instance().getRoundVideoBitrate(), kbps -> getBitrateName(kbps), value -> Settings.instance().setRoundVideoBitrate(value));
     } else if (id == R.id.btn_vgRoundEarpiece) {
-      showEarpieceOptions();
+      SettingsThemeController.showEarpieceOptions(this, adapter, id, true);
     } else if (id == R.id.btn_vgRoundLockLens) {
       Settings.instance().setRoundLensLocked(adapter.toggleView(v));
     } else if (id == R.id.btn_vgRoundShowQualityInfo) {
@@ -354,24 +354,6 @@ public class SettingsRoundVideoController extends RecyclerViewController<Void> i
         Settings.ROUND_START_CAMERA_FRONT;
       Settings.instance().setRoundStartCamera(newMode);
       adapter.updateValuedSettingById(R.id.btn_vgRoundStartCamera);
-    }));
-  }
-
-  private void showEarpieceOptions () {
-    final boolean isVideo = true;
-    int mode = Settings.instance().getEarpieceMode(isVideo);
-    int settingId = R.id.btn_vgRoundEarpiece;
-    ListItem never = new ListItem(ListItem.TYPE_RADIO_OPTION, R.id.btn_earpieceMode_never, 0, R.string.EarpieceModeNever, settingId, mode == Settings.EARPIECE_MODE_NEVER);
-    ListItem proximity = new ListItem(ListItem.TYPE_RADIO_OPTION, R.id.btn_earpieceMode_proximity, 0, R.string.EarpieceModeProximity, settingId, mode == Settings.EARPIECE_MODE_PROXIMITY);
-    // No "Always": round videos do not offer it (as in the settings of Telegram X)
-    ListItem[] items = new ListItem[] {never, proximity};
-    showSettings(new SettingsWrapBuilder(settingId).setRawItems(items).setAllowResize(false).setIntDelegate((id, result) -> {
-      int resultId = result.get(settingId);
-      int newMode = resultId == R.id.btn_earpieceMode_always ? Settings.EARPIECE_MODE_ALWAYS :
-        resultId == R.id.btn_earpieceMode_proximity ? Settings.EARPIECE_MODE_PROXIMITY :
-        Settings.EARPIECE_MODE_NEVER;
-      Settings.instance().setEarpieceMode(isVideo, newMode);
-      adapter.updateValuedSettingById(settingId);
     }));
   }
 

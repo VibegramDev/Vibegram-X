@@ -15,6 +15,7 @@
 package org.thunderdog.challegram.data;
 
 import android.graphics.Canvas;
+import android.graphics.Rect;
 import android.view.MotionEvent;
 import android.view.View;
 
@@ -24,6 +25,7 @@ import androidx.annotation.StringRes;
 import org.drinkless.tdlib.TdApi;
 import org.thunderdog.challegram.R;
 import org.thunderdog.challegram.U;
+import org.thunderdog.challegram.component.chat.MessageContentAccessibility;
 import org.thunderdog.challegram.component.chat.MessageView;
 import org.thunderdog.challegram.component.chat.MessagesManager;
 import org.thunderdog.challegram.core.Lang;
@@ -514,6 +516,7 @@ public class TGMessageChecklist extends TGMessage implements ClickHelper.Delegat
 
   @Override
   protected void drawContent (MessageView view, Canvas c, int startX, int startY, int maxWidth, ComplexReceiver receiver) {
+    MessageContentAccessibility accessibility = view.getContentAccessibility();
     final int decentColor = getDecentColor();
     final int lineColor = getVerticalLineColor();
     final int lineContentColor = getVerticalLineContentColor();
@@ -526,6 +529,12 @@ public class TGMessageChecklist extends TGMessage implements ClickHelper.Delegat
 
     if (titleText != null && !Td.isEmpty(titleSource)) {
       titleText.draw(c, startX, startX + maxWidth, 0, startY, null, 1f, view.getTextMediaReceiver());
+      if (accessibility != null) {
+        accessibility.add(this, titleText.getAccessibilityLabel(Lang.getString(R.string.ChecklistTask)), new Rect(startX, startY, rightX, startY + titleText.getHeight()),
+          MessageContentAccessibility.NO_CHECK_STATE, null, null);
+        titleText.collectAccessibilityParts(view, null, (key, label, bounds, click) ->
+          accessibility.add(key, label, bounds, MessageContentAccessibility.NO_CHECK_STATE, click, null));
+      }
       startY += getTitleHeight();
     }
     if (statusText != null) {
@@ -536,6 +545,15 @@ public class TGMessageChecklist extends TGMessage implements ClickHelper.Delegat
     for (int i = 0; i < entries.length; i++) {
       TaskEntry entry = entries[i];
       int taskHeight = getTaskHeight(entry);
+      if (accessibility != null && entry.text != null) {
+        final int taskId = entry.taskId;
+        final boolean canOpenMenu = !isEventLog() && !isNotSent();
+        final boolean canToggle = canOpenMenu && !isScheduled() && msg.forwardInfo == null && checklist.canMarkTasksAsDone && tdlib.hasPremium();
+        accessibility.add(entry.taskId, entry.text.getAccessibilityLabel(Lang.getString(R.string.ChecklistTask)), new Rect(startX, startY, rightX, startY + taskHeight),
+          entry.isDone ? 1 : 0,
+          canToggle ? () -> runTaskAccessibilityAction(view, taskId, false) : null,
+          canOpenMenu ? () -> runTaskAccessibilityAction(view, taskId, true) : null);
+      }
 
       if (highlightIndex == i) {
         c.drawRect(leftX, startY, rightX, startY + taskHeight, Paints.fillingPaint(Theme.getColor(getPressColorId())));
@@ -554,6 +572,10 @@ public class TGMessageChecklist extends TGMessage implements ClickHelper.Delegat
       int textY = textTop - Math.round(Screen.dp(AUTHOR_SHIFT) * authorFactor);
       if (entry.text != null) {
         entry.text.draw(c, startX + textOffset, startX + maxWidth, 0, textY, null, 1f, view.getTextMediaReceiver());
+        if (accessibility != null) {
+          entry.text.collectAccessibilityParts(view, null, (key, label, bounds, click) ->
+            accessibility.add(key, label, bounds, MessageContentAccessibility.NO_CHECK_STATE, click, null));
+        }
       }
       if (authorFactor > 0f) {
         int authorY = textY + (entry.text != null ? entry.text.getHeight() : lineHeight) + Screen.dp(1.5f);
@@ -775,6 +797,17 @@ public class TGMessageChecklist extends TGMessage implements ClickHelper.Delegat
       }
     }
     return -1;
+  }
+
+  private void runTaskAccessibilityAction (MessageView view, int taskId, boolean menu) {
+    int index = indexOfTask(taskId);
+    if (index != -1 && !isEventLog() && !isNotSent()) {
+      if (menu) {
+        showTaskOptions(entries[index]);
+      } else {
+        toggleTask(view, entries[index]);
+      }
+    }
   }
 
   private void showTaskHint (View view, int taskId, CharSequence text, boolean isPremium) {

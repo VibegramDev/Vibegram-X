@@ -81,6 +81,8 @@ public final class WebAppDownloads {
   ) {
     String botKey = tdlib.myUserId(true) + "_" + botUserId;
     if (pendingBots.contains(botKey)) {
+      // The page still waits for a terminal status; the first request keeps the slot.
+      callback.onResult(STATUS_CANCELLED);
       return;
     }
     Uri uri = parseHttpsUrl(url);

@@ -2525,6 +2525,7 @@
   <string name="Topics">Topics</string>
   <string name="NoTopics">No topics yet</string>
   <string name="vg_RetryLoadingTopics">Retry loading topics</string>
+  <string name="vg_LoadMoreTopics">Load more topics</string>
   <string name="vg_AccessibilityTab">Tab</string>
   <string name="LoadingTopics">Loading topics…</string>
   <string name="PinTopic">Pin Topic</string>
@@ -2547,6 +2548,10 @@
   <string name="TopicIconChanged">Topic icon changed</string>
   <string name="TopicWasClosed">Topic closed</string>
   <string name="TopicWasReopened">Topic reopened</string>
+  <string name="vg_ReorderTopicPins">Reorder pins</string>
+  <string name="vg_TopicActions">Topic actions</string>
+  <string name="vg_HideGeneralTopic">Hide General</string>
+  <string name="vg_ShowGeneralTopic">Show General</string>
   <string name="GeneralTopicWasHidden">General topic hidden</string>
   <string name="GeneralTopicWasShown">General topic shown</string>
   <string name="ViewAsChat">View as chat</string>
@@ -2559,6 +2564,10 @@
   <string name="ChangeTopicIcon">Change Topic Icon</string>
   <string name="format_topicIconNumber">Icon %1$d</string>
   <string name="ResetTopicIcon">Reset Topic Icon</string>
+  <string name="vg_ChangeTopicColor">Change color</string>
+  <string name="vg_MoreTopicEmoji">More custom emoji</string>
+  <string name="vg_LoadingTopicIcons">Loading icons…</string>
+  <string name="vg_ForumTopicEditUnavailable">You no longer have permission to change this topic.</string>
 
   <string name="EventLogMutedNewParticipants">%1$s muted new video chat participants</string>
   <string name="EventLogUnmutedNewParticipants">%1$s allowed new video chat participants to speak</string>
@@ -6175,4 +6184,8 @@
   <string name="vg_BotMoreTabs_one">%2$s &amp; %1$s Other</string>
   <string name="vg_BotMoreTabs_other">%2$s &amp; %1$s Others</string>
 
+  <string name="vg_SelectForumTopics">Select topics</string>
+  <string name="vg_CloseForumTopics">Close topics</string>
+  <string name="vg_ReopenForumTopics">Reopen topics</string>
+  <string name="vg_DeleteForumTopicsConfirm">Delete the selected topics and their messages?</string>
 </resources>

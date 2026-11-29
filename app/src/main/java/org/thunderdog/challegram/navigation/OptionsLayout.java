@@ -14,6 +14,7 @@
  */
 package org.thunderdog.challegram.navigation;
 
+import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.ColorFilter;
@@ -442,6 +443,7 @@ public class OptionsLayout extends LinearLayout implements Animated, RootFrameLa
   }
 
   /** @return true if the sheet is scrollable and has been measured to fill the available height */
+  @SuppressLint("WrongCall") // called only from onMeasure
   private boolean measureM3Sheet (int widthMeasureSpec, int heightMeasureSpec) {
     int heightMode = MeasureSpec.getMode(heightMeasureSpec);
     int availableHeight = MeasureSpec.getSize(heightMeasureSpec);

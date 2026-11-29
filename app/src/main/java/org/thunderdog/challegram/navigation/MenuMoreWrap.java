@@ -65,6 +65,7 @@ import org.thunderdog.challegram.util.text.Text;
 import org.thunderdog.challegram.util.text.TextColorSet;
 import org.thunderdog.challegram.util.text.TextEntity;
 import org.thunderdog.challegram.util.text.TextEntityMessage;
+import org.thunderdog.challegram.widget.CustomEmojiTextView;
 import org.thunderdog.challegram.widget.M3StateLayerDrawable;
 import org.thunderdog.challegram.widget.NoScrollTextView;
 import org.thunderdog.challegram.widget.RootFrameLayout;
@@ -618,9 +619,24 @@ public class MenuMoreWrap extends MenuMoreWrapAbstract implements Animated, Root
     return menuItem;
   }
 
+  /** A label carrying custom-emoji spans, using the same layout as the other menu rows. */
+  public TextView addItem (Tdlib tdlib, int id, CharSequence title, int iconRes, OnClickListener listener) {
+    CustomEmojiTextView emojiItem = new CustomEmojiTextView(getContext(), tdlib);
+    emojiItem.setScrollDisabled(true);
+    configureItem(emojiItem, id, title, iconRes, null, listener);
+    destroyables.add(emojiItem);
+    itemsLayout.addView(emojiItem);
+    return emojiItem;
+  }
+
   /** Item as {@link #addItem}, not added to the menu yet (a row of a page, see {@link #openPage}). */
   public TextView createItem (int id, CharSequence title, int iconRes, Drawable icon, OnClickListener listener) {
     TextView menuItem = new NoScrollTextView(getContext());
+    configureItem(menuItem, id, title, iconRes, icon, listener);
+    return menuItem;
+  }
+
+  private void configureItem (TextView menuItem, int id, CharSequence title, int iconRes, Drawable icon, OnClickListener listener) {
     menuItem.setId(id);
     menuItem.setTypeface(Fonts.getRobotoRegular());
     menuItem.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16f);
@@ -651,7 +667,6 @@ public class MenuMoreWrap extends MenuMoreWrapAbstract implements Animated, Root
     setItemStateLayer(menuItem);
     menuItem.measure(MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
     menuItem.setTag(menuItem.getMeasuredWidth());
-    return menuItem;
   }
 
   /** Interactive item drawn by the caller (e.g. an account row with an avatar): 48dp row with the menu state layer. */

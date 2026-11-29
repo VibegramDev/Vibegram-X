@@ -1450,8 +1450,13 @@ public class TdlibManager implements Iterable<TdlibAccount>, UI.StateListener {
   }
 
   void setLoggingOut (int accountId, boolean isLoggingOut) {
-    TdlibAccount account = account(accountId);
-    if (account.setLoggingOut(isLoggingOut)) {
+    TdlibAccount account;
+    boolean changed;
+    synchronized (accounts) {
+      account = account(accountId);
+      changed = account.setLoggingOut(isLoggingOut);
+    }
+    if (changed) {
       saveAccountFlags(account);
     }
   }
@@ -1490,7 +1495,9 @@ public class TdlibManager implements Iterable<TdlibAccount>, UI.StateListener {
       return TdlibAccount.NO_ID;
     }
     TdlibAccount newAccount = new TdlibAccount(this, accounts.size(), instanceMode);
-    accounts.add(newAccount);
+    synchronized (accounts) {
+      accounts.add(newAccount);
+    }
     newAccount.markAsUsed();
     newAccount.tdlib();
     saveNewAccount(newAccount);
@@ -2121,8 +2128,13 @@ public class TdlibManager implements Iterable<TdlibAccount>, UI.StateListener {
 
   @TdlibThread
   void onKnownUserIdChanged (int accountId, long userId) {
-    TdlibAccount account = accounts.get(accountId);
-    if (/*!account.isUnauthorized() &&*/ account.setKnownUserId(userId)) {
+    TdlibAccount account;
+    boolean changed;
+    synchronized (accounts) {
+      account = accounts.get(accountId);
+      changed = account.setKnownUserId(userId);
+    }
+    if (changed) {
       saveAccount(account, ACCOUNT_USER_CHANGED);
       if (userId != 0) {
         account.tdlib().checkDeviceTokenImpl(null);
@@ -2138,9 +2150,17 @@ public class TdlibManager implements Iterable<TdlibAccount>, UI.StateListener {
     }
     int accountId = tdlib.id();
     boolean isUnauthorized = status == Tdlib.Status.UNAUTHORIZED;
-    TdlibAccount account = accounts.get(accountId);
-    boolean changed = account.isUnauthorized() != isUnauthorized;
-    if (account.setUnauthorized(isUnauthorized, userId)) {
+    TdlibAccount account;
+    boolean changed, save;
+    synchronized (accounts) {
+      account = accounts.get(accountId);
+      changed = account.isUnauthorized() != isUnauthorized;
+      save = account.setUnauthorized(isUnauthorized, userId);
+    }
+    if (isUnauthorized) {
+      account.deleteDisplayInformation();
+    }
+    if (save) {
       saveAccount(account, ACCOUNT_AUTHORIZATION_CHANGED);
     }
     runOnUiThread(() -> {
@@ -2157,6 +2177,31 @@ public class TdlibManager implements Iterable<TdlibAccount>, UI.StateListener {
       }
       global().notifyAuthorizationStateChanged(account, authState, status);
     });
+  }
+
+  /** Commits a prepared secure-storage move against the same lock that publishes account identity. */
+  public boolean moveMiniAppStorage (int targetAccountId, long targetUserId, long sourceUserId, File source, File target) throws IOException {
+    synchronized (accounts) {
+      if (targetUserId <= 0 || sourceUserId <= 0 || sourceUserId == targetUserId ||
+        targetAccountId < 0 || targetAccountId >= accounts.size()) {
+        return false;
+      }
+      TdlibAccount receiver = accounts.get(targetAccountId);
+      if (receiver.isUnauthorized() || receiver.isLoggingOut() || receiver.getKnownUserId() != targetUserId) {
+        return false;
+      }
+      for (TdlibAccount account : accounts) {
+        long userId = account.getKnownUserId();
+        if (userId == sourceUserId || (userId == 0 && !account.isUnauthorized())) {
+          return false;
+        }
+      }
+      // No index reads, decryption or callbacks under the lock: only the same-directory rename.
+      if (!source.renameTo(target)) {
+        throw new IOException("Cannot move secure mini app storage");
+      }
+      return true;
+    }
   }
 
   // Config

@@ -107,7 +107,7 @@ public class TopicIconModifier implements DrawModifier, View.OnAttachStateChange
     int iconSize = Screen.dp(ICON_SIZE_DP);
     int left = Screen.dp(LEFT_OFFSET_DP);
     int top = view.getHeight() / 2 - iconSize / 2;
-    if (!icon.needPlaceholder() && iconReceiver != null) {
+    if (iconReceiver != null && icon.hasDrawable(iconReceiver)) {
       icon.draw(c, iconReceiver, left, top, left + iconSize, top + iconSize);
     } else {
       c.drawCircle(left + iconSize / 2f, top + iconSize / 2f, iconSize / 2f, Paints.fillingPaint(TopicIcon.color(icon.getInfo().icon)));

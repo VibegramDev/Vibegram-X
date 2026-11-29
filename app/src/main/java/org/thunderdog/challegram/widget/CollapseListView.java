@@ -221,19 +221,11 @@ public class CollapseListView extends FrameLayoutFix implements Destroyable {
     notifyTotalHeightChanged(Math.round(y));
   }
 
-  private int lastHeight;
+  // Published by UI layout. Callers may read it without touching the views or notifying listeners.
+  private volatile int totalVisualHeight;
 
   public int getTotalVisualHeight () {
-    int height = 0;
-    for (Entry entry : entries) {
-      float visibility = entry.isVisible.getFloatValue();
-      if (entry.item.allowCollapse()) {
-        visibility *= globalVisibility.getFactor();
-      }
-      height += entry.height * visibility;
-    }
-    notifyTotalHeightChanged(height);
-    return height;
+    return totalVisualHeight;
   }
 
   public interface TotalHeightChangeListener {
@@ -247,8 +239,8 @@ public class CollapseListView extends FrameLayoutFix implements Destroyable {
   }
 
   private void notifyTotalHeightChanged (int height) {
-    if (this.lastHeight != height) {
-      this.lastHeight = height;
+    if (totalVisualHeight != height) {
+      totalVisualHeight = height;
       if (heightChangeListener != null) {
         heightChangeListener.onTotalHeightChanged(this);
       }
@@ -266,5 +258,6 @@ public class CollapseListView extends FrameLayoutFix implements Destroyable {
       }
     }
     removeAllViews();
+    totalVisualHeight = 0;
   }
 }

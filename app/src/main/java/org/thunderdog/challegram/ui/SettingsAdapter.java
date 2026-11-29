@@ -74,6 +74,7 @@ import org.thunderdog.challegram.telegram.TdlibDelegate;
 import org.thunderdog.challegram.telegram.TdlibManager;
 import org.thunderdog.challegram.theme.ColorId;
 import org.thunderdog.challegram.theme.Theme;
+import org.thunderdog.challegram.tool.Keyboard;
 import org.thunderdog.challegram.tool.Paints;
 import org.thunderdog.challegram.tool.Screen;
 import org.thunderdog.challegram.tool.UI;
@@ -2827,6 +2828,30 @@ public class SettingsAdapter extends RecyclerView.Adapter<SettingHolder> impleme
 
   public int indexOfView (ListItem existingItem, int startIndex) {
     return indexOfView(item -> item == existingItem, startIndex, false);
+  }
+
+  public @Nullable MaterialEditTextGroup findAttachedEditTextGroup (RecyclerView recycler, @Nullable ListItem item) {
+    if (item == null || recycler == null || recycler.getAdapter() != this) {
+      return null;
+    }
+    int position = indexOfView(item);
+    if (position == RecyclerView.NO_POSITION) {
+      return null;
+    }
+    RecyclerView.ViewHolder holder = recycler.findViewHolderForAdapterPosition(position);
+    if (holder != null && holder.itemView instanceof ViewGroup group && group.getTag() == item && group.getChildAt(0) instanceof MaterialEditTextGroup editText) {
+      return editText;
+    }
+    return null;
+  }
+
+  public boolean focusEditText (RecyclerView recycler, ListItem item) {
+    MaterialEditTextGroup group = findAttachedEditTextGroup(recycler, item);
+    if (group == null) {
+      return false;
+    }
+    Keyboard.show(group.getEditText());
+    return true;
   }
 
   public @Nullable

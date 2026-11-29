@@ -2510,21 +2510,23 @@ public class Lang {
    * (with the year when it is more than a year ago); no weekdays or durations.
    */
   public static String getSeenDate (long unixTime, TimeUnit unit, long nowMs) {
-    Calendar c = DateUtils.calendarInstance(nowMs);
-    DateUtils.resetToStartOfDay(c);
-    long todayStartMs = c.getTimeInMillis();
-    c = DateUtils.calendarInstance(unit.toMillis(unixTime));
-    long dayStartMs = DateUtils.getStartOfDay(c);
+    // Calendar days, not 24-hour spans: a day with a clock change is 23 or 25 hours long
+    Calendar day = DateUtils.calendarInstance(nowMs);
+    Calendar c = DateUtils.calendarInstance(unit.toMillis(unixTime));
     final String time = time(unixTime, unit);
-    int days = (int) TimeUnit.MILLISECONDS.toDays(todayStartMs - dayStartMs);
-    if (days == 0) {
+    if (isSameDay(day, c)) {
       return getString(R.string.timestamp_today, time);
     }
-    if (days == 1) {
+    day.add(Calendar.DAY_OF_YEAR, -1);
+    if (isSameDay(day, c)) {
       return getString(R.string.timestamp_yesterday, time);
     }
     String date = Math.abs(nowMs - unit.toMillis(unixTime)) < TimeUnit.DAYS.toMillis(365) ? dateShort(c) : dateYearShort(c);
     return getString(R.string.timestamp_date, date, time);
+  }
+
+  private static boolean isSameDay (Calendar a, Calendar b) {
+    return a.get(Calendar.YEAR) == b.get(Calendar.YEAR) && a.get(Calendar.DAY_OF_YEAR) == b.get(Calendar.DAY_OF_YEAR);
   }
 
   public static boolean isRelativeDateFormatted (

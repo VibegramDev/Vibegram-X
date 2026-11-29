@@ -16,30 +16,13 @@
  */
 package org.thunderdog.challegram.stars;
 
-import me.vkryl.android.widget.FrameLayoutFix;
-import me.vkryl.android.AnimatorUtils;
-import org.thunderdog.challegram.navigation.ViewPagerTopView;
 import android.animation.ValueAnimator;
 import android.content.Context;
-import org.thunderdog.challegram.component.base.SettingView;
-import org.thunderdog.challegram.widget.PopupLayout;
-import org.thunderdog.challegram.widget.M3Sheets;
-import org.thunderdog.challegram.widget.M3ButtonView;
-import org.thunderdog.challegram.widget.InfoHeaderView;
-import org.thunderdog.challegram.util.text.TextStyleProvider;
-import org.thunderdog.challegram.util.text.TextColorSets;
-import org.thunderdog.challegram.util.text.TextColorSet;
-import org.thunderdog.challegram.util.text.Text;
-import org.thunderdog.challegram.tool.Paints;
-import org.thunderdog.challegram.theme.Theme;
-import org.thunderdog.challegram.theme.ColorId;
-import org.thunderdog.challegram.loader.AvatarReceiver;
-import android.graphics.drawable.Drawable;
 import android.graphics.Canvas;
+import android.graphics.drawable.Drawable;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-
 import androidx.annotation.DrawableRes;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -48,21 +31,37 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import org.drinkless.tdlib.TdApi;
 import org.thunderdog.challegram.R;
+import org.thunderdog.challegram.component.base.SettingView;
 import org.thunderdog.challegram.core.Lang;
+import org.thunderdog.challegram.loader.AvatarReceiver;
 import org.thunderdog.challegram.navigation.ViewController;
+import org.thunderdog.challegram.navigation.ViewPagerTopView;
 import org.thunderdog.challegram.telegram.Tdlib;
+import org.thunderdog.challegram.theme.ColorId;
 import org.thunderdog.challegram.theme.M3;
+import org.thunderdog.challegram.theme.Theme;
 import org.thunderdog.challegram.tool.Drawables;
+import org.thunderdog.challegram.tool.Paints;
 import org.thunderdog.challegram.tool.Screen;
 import org.thunderdog.challegram.tool.UI;
 import org.thunderdog.challegram.tool.Views;
 import org.thunderdog.challegram.ui.ListItem;
 import org.thunderdog.challegram.ui.SettingsAdapter;
+import org.thunderdog.challegram.util.text.Text;
+import org.thunderdog.challegram.util.text.TextColorSet;
+import org.thunderdog.challegram.util.text.TextColorSets;
+import org.thunderdog.challegram.util.text.TextStyleProvider;
+import org.thunderdog.challegram.widget.InfoHeaderView;
+import org.thunderdog.challegram.widget.M3ButtonView;
+import org.thunderdog.challegram.widget.M3Sheets;
+import org.thunderdog.challegram.widget.PopupLayout;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
+import me.vkryl.android.AnimatorUtils;
+import me.vkryl.android.widget.FrameLayoutFix;
 import me.vkryl.core.StringUtils;
 import me.vkryl.core.lambda.Destroyable;
 
@@ -513,6 +512,8 @@ public final class StarsTransactions {
     private SettingsAdapter adapter;
     private int direction; // 0: all, 1: incoming, 2: outgoing
     private @Nullable String nextOffset;
+    /** Cursor of the page that failed to load, including an empty first-page cursor. */
+    private @Nullable String failedOffset;
     private boolean isLoading, isRefreshing, refreshAgain;
     private int requestId;
     private final List<TdApi.StarTransaction> transactions = new ArrayList<>();
@@ -625,6 +626,7 @@ public final class StarsTransactions {
     public void reload () {
       transactions.clear();
       nextOffset = "";
+      failedOffset = null;
       isLoading = false;
       requestId++;
       if (adapter == null) {
@@ -643,6 +645,22 @@ public final class StarsTransactions {
       loadMore();
     }
 
+    public void retryPage () {
+      if (context.isDestroyed() || failedOffset == null || adapter == null) {
+        return;
+      }
+      int errorIndex = adapter.indexOfViewById(R.id.btn_vgStarsLoadError);
+      if (errorIndex == -1) {
+        return;
+      }
+      String offset = failedOffset;
+      failedOffset = null;
+      adapter.removeRange(errorIndex, 2);
+      adapter.addItems(errorIndex, new ListItem(ListItem.TYPE_PROGRESS, R.id.btn_vgStarsProgress));
+      nextOffset = offset;
+      loadMore();
+    }
+
     /**
      * Adds the transactions that appeared since the first page was loaded on top of the list, keeping the loaded
      * pages and the scroll position. Falls back to {@link #reload()} when the gap doesn't fit into one page.
@@ -653,7 +671,7 @@ public final class StarsTransactions {
         return;
       }
       if (adapter == null || transactions.isEmpty() || adapter.indexOfViewById(R.id.btn_vgStarsListTop) == -1) {
-        if (!isLoading) {
+        if (!isLoading && !"".equals(failedOffset)) {
           reload();
         }
         return;
@@ -728,11 +746,14 @@ public final class StarsTransactions {
         isLoading = false;
         int progressIndex = adapter.indexOfViewById(R.id.btn_vgStarsProgress);
         if (error != null) {
+          failedOffset = nextOffset;
           nextOffset = null;
           if (progressIndex != -1) {
             adapter.removeItem(progressIndex);
           }
-          UI.showError(error);
+          adapter.addItems(adapter.getItems().size(),
+            new ListItem(ListItem.TYPE_DESCRIPTION_CENTERED, R.id.btn_vgStarsLoadError, 0, R.string.vg_StarsTransactionsLoadError),
+            new ListItem(ListItem.TYPE_M3_BUTTON, R.id.btn_vgStarsRetry, 0, R.string.vg_StarsTransactionsRetry).setIntValue(M3ButtonView.STYLE_TONAL));
           return;
         }
         boolean wasEmpty = transactions.isEmpty();

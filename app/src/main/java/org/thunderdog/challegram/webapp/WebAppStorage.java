@@ -125,12 +125,16 @@ public final class WebAppStorage {
     StorageThread.INSTANCE.post(task, 0);
   }
 
+  private final TdlibManager accountManager;
+  private final int accountId;
   private final long accountUserId;
   private final String accountUserName;
   private final long botUserId;
   private final boolean secure;
 
   public WebAppStorage (Tdlib tdlib, long botUserId, boolean secure) {
+    this.accountManager = tdlib.context();
+    this.accountId = tdlib.id();
     this.accountUserId = tdlib.myUserId(true);
     TdApi.User user = tdlib.myUser();
     this.accountUserName = user != null ? TD.getUserName(user) : "";
@@ -373,14 +377,32 @@ public final class WebAppStorage {
     if (!source.exists()) {
       throw new StorageException(ERROR_RESTORE_UNAVAILABLE);
     }
+    JSONObject entry = readConfig().optJSONObject(candidate.storageId);
+    if (entry == null || entry.optLong(CONFIG_USER_ID) != candidate.userId) {
+      throw new StorageException(ERROR_RESTORE_UNAVAILABLE);
+    }
+    final String value;
+    try {
+      value = valueOf(readJsonFile(source, true).opt(key));
+    } catch (GeneralSecurityException | IOException | JSONException | ProviderException e) {
+      Log.e("Cannot read secure mini app storage for restore", e);
+      throw new StorageException(ERROR_UNKNOWN);
+    }
+    if (value == null) {
+      throw new StorageException(ERROR_RESTORE_UNAVAILABLE);
+    }
     // Only the file of this bot moves: the account keeps its single storage id, and what the old
     // account kept for other bots stays offered to them.
     File target = getSecureFile(requireStorageId());
-    if (!source.renameTo(target)) {
-      Log.e("Cannot move %s to %s", source, target);
+    try {
+      if (!accountManager.moveMiniAppStorage(accountId, accountUserId, candidate.userId, source, target)) {
+        throw new StorageException(ERROR_RESTORE_UNAVAILABLE);
+      }
+    } catch (IOException e) {
+      Log.e("Cannot move secure mini app storage", e);
       throw new StorageException(ERROR_UNKNOWN);
     }
-    return valueOf(loadData().opt(key));
+    return value;
   }
 
   private void checkSupported () throws StorageException {
@@ -493,20 +515,20 @@ public final class WebAppStorage {
     ));
     String primaryId = ids.get(0);
     File[] files = getDirectory().listFiles();
+    if (files == null) {
+      throw new StorageException(ERROR_UNKNOWN);
+    }
     for (int i = 1; i < ids.size(); i++) {
       String id = ids.get(i);
-      if (files != null) {
-        for (File file : files) {
-          String name = file.getName();
-          if (!name.startsWith(id + "_") || !name.endsWith(SECURE_FILE_SUFFIX)) {
-            continue;
-          }
-          File target = new File(file.getParentFile(), primaryId + name.substring(id.length()));
-          if (target.exists()) {
-            deleteFile(file);
-          } else if (!file.renameTo(target)) {
-            Log.w("Cannot move %s to %s", file, target);
-          }
+      for (File file : files) {
+        String name = file.getName();
+        if (!name.startsWith(id + "_") || !name.endsWith(SECURE_FILE_SUFFIX)) {
+          continue;
+        }
+        File target = new File(file.getParentFile(), primaryId + name.substring(id.length()));
+        // Do not expose an incomplete primary to callers: a later write could replace missing data.
+        if (target.exists() ? !deleteFile(file) : !file.renameTo(target)) {
+          throw new StorageException(ERROR_UNKNOWN);
         }
       }
       config.remove(id);
@@ -547,7 +569,7 @@ public final class WebAppStorage {
     String key,
     long[] activeUserIds,
     boolean firstOnly
-  ) {
+  ) throws StorageException {
     List<RestoreCandidate> candidates = new ArrayList<>();
     JSONObject config = readConfig();
     Iterator<String> ids = config.keys();
@@ -609,18 +631,22 @@ public final class WebAppStorage {
     return false;
   }
 
-  private static JSONObject readConfig () {
+  private static JSONObject readConfig () throws StorageException {
     try {
       return readJsonFile(getConfigFile(), false);
     } catch (GeneralSecurityException | IOException | JSONException e) {
       Log.e("Cannot read secure storage config of mini apps", e);
-      return new JSONObject();
+      throw new StorageException(ERROR_UNKNOWN);
     }
   }
 
   private static void writeConfig (JSONObject config) throws StorageException {
+    byte[] bytes = config.toString().getBytes(UTF_8);
+    if (bytes.length > MAX_SIZE) {
+      throw new StorageException(ERROR_UNKNOWN);
+    }
     try {
-      writeFile(getConfigFile(), config.toString().getBytes(UTF_8));
+      writeFile(getConfigFile(), bytes);
     } catch (IOException e) {
       Log.e("Cannot write secure storage config of mini apps", e);
       throw new StorageException(ERROR_UNKNOWN);
@@ -645,19 +671,18 @@ public final class WebAppStorage {
     return new File(getDirectory(), id + "_" + botUserId + SECURE_FILE_SUFFIX);
   }
 
-  /** Writes never exceed the size limit, so a bigger file is foreign and counts as empty. */
   private static JSONObject readJsonFile (File file, boolean encrypted)
     throws GeneralSecurityException, IOException, JSONException {
-    long maxLength = encrypted ? MAX_SIZE + MAX_SECURE_FILE_OVERHEAD : MAX_SIZE;
-    if (!file.exists() || file.length() > maxLength) {
+    if (!file.exists()) {
       return new JSONObject();
+    }
+    long maxLength = encrypted ? MAX_SIZE + MAX_SECURE_FILE_OVERHEAD : MAX_SIZE;
+    if (file.length() > maxLength) {
+      throw new IOException("Mini app storage exceeds the size limit");
     }
     byte[] bytes = readFile(file);
     if (encrypted) {
       bytes = decrypt(bytes);
-    }
-    if (bytes.length == 0) {
-      return new JSONObject();
     }
     return new JSONObject(new String(bytes, UTF_8));
   }

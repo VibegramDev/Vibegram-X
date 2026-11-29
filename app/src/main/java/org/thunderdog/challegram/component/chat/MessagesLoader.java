@@ -228,6 +228,12 @@ public class MessagesLoader implements Client.ResultHandler {
     return topicId;
   }
 
+  /** Key of the saved scroll position: topic tabs have no thread, but keep their own position. */
+  @Nullable
+  public TdApi.MessageTopic getPositionTopicId () {
+    return messageThread != null ? messageThread.getMessageTopicId() : topicId;
+  }
+
   @Nullable
   public ThreadInfo getMessageThread () {
     return messageThread;

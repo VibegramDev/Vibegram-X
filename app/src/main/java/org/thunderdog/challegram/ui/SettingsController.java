@@ -26,7 +26,6 @@ import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-import androidx.annotation.DrawableRes;
 import androidx.annotation.IntDef;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -82,7 +81,6 @@ import org.thunderdog.challegram.tool.Views;
 import org.thunderdog.challegram.unsorted.Settings;
 import org.thunderdog.challegram.unsorted.Size;
 import org.thunderdog.challegram.util.AppBuildInfo;
-import org.thunderdog.challegram.util.AppUpdater;
 import org.thunderdog.challegram.util.OptionDelegate;
 import org.thunderdog.challegram.util.PullRequest;
 import org.thunderdog.challegram.util.StringList;
@@ -98,7 +96,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
-import me.vkryl.android.AppInstallationUtil;
 import me.vkryl.android.widget.FrameLayoutFix;
 import me.vkryl.core.ArrayUtils;
 import me.vkryl.core.ColorUtils;
@@ -114,7 +111,7 @@ public class SettingsController extends ViewController<Void> implements
   View.OnClickListener,
   Menu, MoreDelegate, OptionDelegate,
   TdlibCache.MyUserDataChangeListener, StickersListener, MediaLayout.MediaGalleryCallback,
-  ActivityResultHandler, View.OnLongClickListener, SessionListener, GlobalTokenStateListener, TdlibCache.UserDataChangeListener,
+  ActivityResultHandler, View.OnLongClickListener, SessionListener, GlobalTokenStateListener,
   TdlibOptionListener, GlobalCallProblemsListener {
 
   private final AvatarPickerManager avatarPickerManager;
@@ -188,26 +185,9 @@ public class SettingsController extends ViewController<Void> implements
     return tdlib.ui().handleProfileOption(this, id, tdlib.myUser());
   }
 
-  // https://bitbucket.org/challegram/challegram/issues/416
-  private float textSize;
   @Override
   public void onPrepareToShow () {
     super.onPrepareToShow();
-    if (adapter != null) {
-      float textSize = Settings.instance().getChatFontSize();
-      if (this.textSize != 0 && this.textSize != textSize) {
-        int i = adapter.indexOfViewById(R.id.btn_bio);
-        if (i != -1) {
-          View view = contentView.getLayoutManager().findViewByPosition(i);
-          if (view != null) {
-            view.requestLayout();
-          } else {
-            adapter.notifyItemChanged(i);
-          }
-        }
-      }
-      this.textSize = textSize;
-    }
     checkErrors(true);
   }
 
@@ -581,31 +561,6 @@ public class SettingsController extends ViewController<Void> implements
               Td.assertSuggestedAction_17e8d183();
               throw Td.unsupported(action);
           }
-        } else if (itemId == R.id.btn_birthdate) {
-          if (userFull == null) {
-            view.setData(R.string.LoadingInformation);
-          } else if (userFull.birthdate == null) {
-            view.setData(R.string.SetBirthdate);
-          } else {
-            view.setData(Lang.getBirthdate(userFull.birthdate, true, true));
-          }
-        } else if (itemId == R.id.btn_peer_id) {
-          view.setData(Strings.buildCounter(tdlib.myUserId(true)));
-        } else if (itemId == R.id.btn_phone) {
-          view.setData(myPhone);
-        } else if (itemId == R.id.btn_bio) {
-          TdApi.FormattedText text;
-          if (about == null) {
-            text = TD.toFormattedText(Lang.getString(R.string.LoadingInformation), false);
-          } else {
-            TdApi.FormattedText about = SettingsController.this.about;
-            if (Td.isEmpty(about)) {
-              text = TD.toFormattedText(Lang.getString(R.string.BioNone), false);
-            } else {
-              text = about;
-            }
-          }
-          view.setText(obtainWrapper(text, TdApi.SetBio.CONSTRUCTOR));
         }
       }
     };
@@ -700,52 +655,8 @@ public class SettingsController extends ViewController<Void> implements
     items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
 
     items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
-    if (AppUpdater.ENABLED) {
-      AppInstallationUtil.DownloadUrl downloadUrl = AppUpdater.getDownloadUrl(null);
-      @DrawableRes int downloadIconRes;
-      @StringRes int downloadStringRes = R.string.CheckForUpdates;
-      if (tdlib.hasUrgentInAppUpdate() && tdlib.isProduction()) {
-        downloadIconRes = R.drawable.baseline_warning_24;
-        downloadUrl = new AppInstallationUtil.DownloadUrl(downloadUrl.installerId, tdlib.tMeUrl(BuildConfig.TELEGRAM_UPDATES_CHANNEL));
-      } else {
-        switch (downloadUrl.installerId) {
-          case AppInstallationUtil.InstallerId.UNKNOWN:
-          case AppInstallationUtil.InstallerId.MEMU_EMULATOR: {
-            if (!StringUtils.isEmpty(BuildConfig.GOOGLE_PLAY_URL)) {
-              downloadUrl = new AppInstallationUtil.DownloadUrl(AppInstallationUtil.InstallerId.GOOGLE_PLAY, BuildConfig.GOOGLE_PLAY_URL);
-              downloadIconRes = R.drawable.baseline_google_play_24;
-              downloadStringRes = R.string.AppOnGooglePlay;
-            } else {
-              downloadIconRes = R.drawable.baseline_update_24;
-            }
-            break;
-          }
-          case AppInstallationUtil.InstallerId.GOOGLE_PLAY: {
-            downloadIconRes = R.drawable.baseline_google_play_24;
-            break;
-          }
-          case AppInstallationUtil.InstallerId.GALAXY_STORE: {
-            downloadIconRes = R.drawable.baseline_galaxy_store_24;
-            break;
-          }
-          case AppInstallationUtil.InstallerId.HUAWEI_APPGALLERY: {
-            downloadIconRes = R.drawable.baseline_huawei_24;
-            break;
-          }
-          case AppInstallationUtil.InstallerId.AMAZON_APPSTORE: {
-            downloadIconRes = R.drawable.baseline_amazon_24;
-            break;
-          }
-          default:
-            throw new UnsupportedOperationException();
-        }
-      }
-      items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_checkUpdates, downloadIconRes, downloadStringRes)
-        .setData(downloadUrl));
-      if (downloadUrl.installerId == AppInstallationUtil.InstallerId.GOOGLE_PLAY) {
-        items.add(new ListItem(ListItem.TYPE_SEPARATOR));
-        items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_subscribeToBeta, R.drawable.templarian_baseline_flask_24, R.string.SubscribeToBeta));
-      }
+    if (android.os.Build.VERSION.SDK_INT >= 33 && SettingsGitHubUpdatesController.isAvailable(context)) {
+      items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_checkUpdates, R.drawable.baseline_update_24, R.string.vg_CheckGitHubUpdates));
       items.add(new ListItem(ListItem.TYPE_SEPARATOR));
     }
     items.add(new ListItem(ListItem.TYPE_VALUED_SETTING_COMPACT, R.id.btn_sourceCode, R.drawable.baseline_github_24, R.string.ViewSourceCode));
@@ -773,7 +684,6 @@ public class SettingsController extends ViewController<Void> implements
 
     items.add(new ListItem(ListItem.TYPE_BUILD_NO, R.id.btn_build, 0, Lang.getAppBuildAndVersion(tdlib), false));
 
-    processUserFull(tdlib.myUserFull());
     // The «Devices» row shows the last known sessions at once; loadActiveSessions() refreshes them.
     sessions = tdlib.cachedSessions();
 
@@ -783,7 +693,6 @@ public class SettingsController extends ViewController<Void> implements
     updateHeader();
 
     tdlib.cache().addMyUserListener(this);
-    setMyUserId(tdlib.myUserId());
     tdlib.listeners().subscribeToSessionUpdates(this);
     tdlib.listeners().addOptionsListener(this);
     TGLegacyManager.instance().addEmojiListener(adapter);
@@ -891,23 +800,6 @@ public class SettingsController extends ViewController<Void> implements
     return textWrapper;
   }
 
-  private @Nullable TdApi.UserFullInfo userFull;
-
-  private void processUserFull (final TdApi.UserFullInfo userFull) {
-    if (userFull == null) {
-      return;
-    }
-    executeOnUiThreadOptional(() -> {
-      this.userFull = userFull;
-      checkBirthdate();
-      setBio(userFull.bio);
-    });
-  }
-
-  private static ListItem newBirthdateItem () {
-    return new ListItem(ListItem.TYPE_INFO_SETTING, R.id.btn_birthdate, R.drawable.baseline_cake_variant_24, R.string.Birthdate).setContentStrings(R.string.LoadingInformation, R.string.SetBirthdate);
-  }
-
   private static ListItem newSuggestionItem (TdApi.SuggestedAction action) {
     ListItem item;
     switch (action.getConstructor()) {
@@ -931,20 +823,6 @@ public class SettingsController extends ViewController<Void> implements
       .setData(action)
       .setLongId(action.getConstructor());
     return item;
-  }
-
-  private void checkBirthdate () {
-    // Birthday row lives in the «Аккаунт» section (SettingsAccountController).
-  }
-
-  private void setBio (@Nullable TdApi.FormattedText about) {
-    if (about == null) {
-      about = new TdApi.FormattedText("", new TdApi.TextEntity[0]);
-    }
-    if (this.about == null || !Td.equalsTo(this.about, about)) {
-      this.about = about;
-      adapter.updateValuedSettingById(R.id.btn_bio);
-    }
   }
 
   @Override
@@ -972,7 +850,6 @@ public class SettingsController extends ViewController<Void> implements
   public void destroy () {
     super.destroy();
     tdlib.cache().removeMyUserListener(this);
-    setMyUserId(0);
     tdlib.listeners().unsubscribeFromStickerUpdates(this);
     tdlib.listeners().unsubscribeFromSessionUpdates(this);
     tdlib.listeners().removeOptionListener(this);
@@ -1083,37 +960,12 @@ public class SettingsController extends ViewController<Void> implements
     navigateTo(new SettingsAccountController(context, tdlib));
   }
 
-  private long myUserId;
-
-  private void setMyUserId (long myUserId) {
-    long oldMyUserId = this.myUserId;
-    if (oldMyUserId != myUserId) {
-      this.myUserId = myUserId;
-      if (oldMyUserId != 0) {
-        tdlib.cache().removeUserDataListener(oldMyUserId, this);
-      }
-      if (myUserId != 0) {
-        tdlib.cache().addUserDataListener(myUserId, this);
-      }
-    }
-  }
-
-  @Override
-  public void onUserFullUpdated (long userId, TdApi.UserFullInfo userFull) {
-    runOnUiThreadOptional(() -> {
-      if (myUserId == userId) {
-        processUserFull(userFull);
-      }
-    });
-  }
-
   @Override
   public void onMyUserUpdated (final TdApi.User myUser) {
     if (myUser == null) { // Ignoring log-out update
       return;
     }
     runOnUiThreadOptional(() -> {
-      setMyUserId(myUser.id);
       if (setPhoneNumber(myUser)) {
         adapter.updateValuedSettingById(R.id.btn_changePhoneNumber);
       }
@@ -1121,13 +973,7 @@ public class SettingsController extends ViewController<Void> implements
     });
   }
 
-  @Override
-  public void onMyUserBioUpdated (@Nullable TdApi.FormattedText newBio) {
-    setBio(newBio);
-  }
-
   private String myPhone, originalPhoneNumber;
-  private @Nullable TdApi.FormattedText about;
 
   private boolean setPhoneNumber (@Nullable TdApi.User user) {
     String displayPhoneNumber;
@@ -1153,11 +999,6 @@ public class SettingsController extends ViewController<Void> implements
   @Override
   public void onSendPhoto (ImageGalleryFile file, boolean isFirst) {
     
-  }
-
-  private void openInstallerPage (@Nullable AppInstallationUtil.DownloadUrl downloadUrl) {
-    String url = downloadUrl != null ? downloadUrl.url : BuildConfig.DOWNLOAD_URL;
-    tdlib.ui().openUrl(this, url, new TdlibUi.UrlOpenParameters().disableInstantView());
   }
 
   @Retention(RetentionPolicy.SOURCE)
@@ -1227,22 +1068,6 @@ public class SettingsController extends ViewController<Void> implements
     final int viewId = v.getId();
     if (viewId == R.id.btn_vgAccount) {
       navigateTo(new SettingsAccountController(context, tdlib));
-    } else if (viewId == R.id.btn_bio) {
-      EditBioController c = new EditBioController(context, tdlib);
-      c.setArguments(new EditBioController.Arguments(about != null ? about.text : "", 0));
-      navigateTo(c);
-    } else if (viewId == R.id.btn_birthdate) {
-      tdlib.ui().openBirthdateEditor(this, v, TdlibUi.BirthdateOpenOrigin.PROFILE);
-    } else if (viewId == R.id.btn_peer_id) {
-      long selfId = tdlib.myUserId(true);
-      if (selfId == 0) return;
-
-      showOptions(Long.toString(selfId), new int[]{R.id.btn_peer_id_copy}, new String[]{Lang.getString(R.string.Copy)}, null, new int[]{R.drawable.baseline_content_copy_24}, (itemView, id) -> {
-        if (id == R.id.btn_peer_id_copy) {
-          UI.copyText(Long.toString(selfId), R.string.CopiedMyUserId);
-        }
-        return true;
-      });
     } else if (viewId == R.id.btn_languageSettings) {
       navigateTo(new SettingsLanguageController(context, tdlib));
     } else if (viewId == R.id.btn_notificationSettings) {
@@ -1254,9 +1079,9 @@ public class SettingsController extends ViewController<Void> implements
     } else if (viewId == R.id.btn_devices) {
       navigateTo(new SettingsSessionsController(context, tdlib));
     } else if (viewId == R.id.btn_checkUpdates) {
-      openInstallerPage(((AppInstallationUtil.DownloadUrl) ((ListItem) v.getTag()).getData()));
-    } else if (viewId == R.id.btn_subscribeToBeta) {
-      tdlib.ui().subscribeToBeta(this);
+      if (android.os.Build.VERSION.SDK_INT >= 33 && SettingsGitHubUpdatesController.isAvailable(context)) {
+        navigateTo(new SettingsGitHubUpdatesController(context, tdlib));
+      }
     } else if (viewId == R.id.btn_sourceCodeChanges) {// TODO provide an ability to view changes in PRs if they are present in both builds
       AppBuildInfo appBuildInfo = Settings.instance().getCurrentBuildInformation();
       tdlib.ui().openUrl(this, appBuildInfo.changesUrlFrom(previousBuildInfo), new TdlibUi.UrlOpenParameters().disableInstantView());
@@ -1452,8 +1277,9 @@ public class SettingsController extends ViewController<Void> implements
         newSuggestionItem(suggestedAction)
       );
     } else {
-      index = adapter.indexOfViewById(R.id.btn_bio);
-      adapter.addItems(index + 2,
+      // The same place as on the first build: under the accounts, above the group of «Account»
+      index = adapter.indexOfViewById(R.id.btn_vgAccount) - 1;
+      adapter.addItems(index,
         new ListItem(ListItem.TYPE_SHADOW_TOP),
         newSuggestionItem(suggestedAction),
         new ListItem(ListItem.TYPE_SHADOW_BOTTOM)

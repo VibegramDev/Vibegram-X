@@ -15,10 +15,8 @@ import androidx.annotation.Nullable;
 import org.drinkless.tdlib.TdApi;
 import org.thunderdog.challegram.R;
 import org.thunderdog.challegram.core.Lang;
-import org.thunderdog.challegram.data.TD;
 import org.thunderdog.challegram.navigation.ViewController;
-import org.thunderdog.challegram.telegram.PrivacySettings;
-import org.thunderdog.challegram.telegram.Tdlib;
+import org.thunderdog.challegram.telegram.TdlibUi;
 import org.thunderdog.challegram.tool.Strings;
 import org.thunderdog.challegram.tool.UI;
 import org.thunderdog.challegram.util.OptionDelegate;
@@ -112,52 +110,14 @@ final class SettingsAccountPopups {
     return true;
   }
 
-  // Birthday (same flow as TdlibUi.openBirthdateEditor with BirthdateOpenOrigin.PROFILE)
+  // Birthday: the stock TdlibUi menu, «Изменить» opens a separate page with a date field, like «Имя» / «О себе».
 
   private static boolean showBirthdateActions (SettingsAccountController c, View v) {
-    final Tdlib tdlib = c.tdlib();
-    TdApi.UserFullInfo userFull = tdlib.myUserFull();
-    if (userFull == null) {
-      return true; // classic path does nothing until the full info is loaded
-    }
-    final TdApi.Birthdate currentBirthdate = userFull.birthdate;
-    tdlib.send(new TdApi.GetUserPrivacySettingRules(new TdApi.UserPrivacySettingShowBirthdate()), (rules, error) -> c.runOnUiThreadOptional(() -> {
-      if (error != null) {
-        c.showErrorTooltip(v, TD.toErrorString(error));
-        return;
-      }
-      String hint = TD.getPrivacyRulesString(tdlib, TdApi.UserPrivacySettingShowBirthdate.CONSTRUCTOR, PrivacySettings.valueOf(rules));
-      ViewController.Options.Builder b = new ViewController.Options.Builder();
-      if (!StringUtils.isEmpty(hint)) {
-        b.info(hint);
-      }
-      b.item(new ViewController.OptionItem(R.id.btn_birthdate, Lang.getString(currentBirthdate == null ? R.string.MenuBirthdateSet : R.string.MenuBirthdateEdit), ViewController.OptionColor.NORMAL, R.drawable.baseline_date_range_24));
-      b.item(new ViewController.OptionItem(R.id.btn_privacySettings, Lang.getString(R.string.MenuBirthdatePrivacy), ViewController.OptionColor.NORMAL, R.drawable.baseline_lock_24));
-      if (currentBirthdate != null) {
-        b.item(new ViewController.OptionItem(R.id.btn_delete, Lang.getString(R.string.MenuBirthdateRemove), ViewController.OptionColor.NORMAL, R.drawable.baseline_cancel_24));
-      }
-      c.showOptions(b.build(), (itemView, itemId) -> {
-        if (itemId == R.id.btn_privacySettings) {
-          SettingsPrivacyKeyController privacy = new SettingsPrivacyKeyController(c.context(), tdlib);
-          privacy.setArguments(new SettingsPrivacyKeyController.Args(new TdApi.UserPrivacySettingShowBirthdate()));
-          c.navigateTo(privacy);
-        } else if (itemId == R.id.btn_birthdate) {
-          showBirthdatePicker(c, currentBirthdate);
-        } else if (itemId == R.id.btn_delete) {
-          tdlib.send(new TdApi.SetBirthdate(null), (ok, setError) -> {
-            if (setError != null) {
-              c.runOnUiThreadOptional(() -> c.showErrorTooltip(v, TD.toErrorString(setError)));
-            }
-          });
-        }
-        return true;
-      });
-    }));
+    c.tdlib().ui().openBirthdateEditor(c, v, TdlibUi.BirthdateOpenOrigin.PROFILE, birthdate -> showBirthdatePicker(c, birthdate));
     return true;
   }
 
   private static void showBirthdatePicker (SettingsAccountController c, @Nullable TdApi.Birthdate currentBirthdate) {
-    // A separate page with a date text field, like «Имя» / «О себе».
     EditBirthdateController page = new EditBirthdateController(c.context(), c.tdlib());
     page.setArguments(new EditBirthdateController.Arguments(currentBirthdate));
     c.navigateTo(page);

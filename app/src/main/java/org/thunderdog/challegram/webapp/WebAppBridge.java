@@ -164,6 +164,11 @@ final class WebAppBridge implements WebAppSensors.Listener {
       invoiceAttempt = null;
     }
     lastUserGestureMs = 0;
+    releaseDocumentServices();
+  }
+
+  /** Sensors and a location request belong to the document that started them. */
+  private void releaseDocumentServices () {
     if (sensors != null) {
       sensors.release();
       sensors = null;
@@ -172,6 +177,8 @@ final class WebAppBridge implements WebAppSensors.Listener {
       location.release();
       location = null;
     }
+    // A released request never calls back, so the next document must be able to ask again.
+    isLocationRequestPending = false;
   }
 
   void onUserInteraction () {
@@ -194,10 +201,7 @@ final class WebAppBridge implements WebAppSensors.Listener {
   void release () {
     documentGeneration++;
     invoiceAttempt = null;
-    if (sensors != null) {
-      sensors.release();
-      sensors = null;
-    }
+    releaseDocumentServices();
   }
 
   boolean consumeUserGesture () {
@@ -258,8 +262,9 @@ final class WebAppBridge implements WebAppSensors.Listener {
     try {
       JSONArray event = new JSONArray(data);
       onEvent(generation, event.getString(0), event.isNull(1) ? null : event.getString(1));
-    } catch (JSONException e) {
-      Log.w("Invalid mini app message", e);
+    } catch (JSONException ignored) {
+      // Parser errors can include page data; keep it out of diagnostic logs.
+      Log.w("Invalid mini app message");
     }
   }
 
@@ -279,8 +284,8 @@ final class WebAppBridge implements WebAppSensors.Listener {
       }
       try {
         handleEvent(generation, eventType, eventData);
-      } catch (JSONException | IllegalArgumentException e) {
-        Log.w("Invalid mini app event %s", e, eventType);
+      } catch (JSONException | IllegalArgumentException ignored) {
+        Log.w("Invalid mini app event");
         rejectEvent(generation, eventType, eventData);
       }
     });
@@ -701,6 +706,9 @@ final class WebAppBridge implements WebAppSensors.Listener {
         }
         isLocationRequestPending = true;
         location().request(controller, controller.getBotName(), payload -> {
+          if (generation != documentGeneration) {
+            return;
+          }
           isLocationRequestPending = false;
           reply(generation, "location_requested", payload);
           reply(generation, "location_checked", location().check());
@@ -737,9 +745,6 @@ final class WebAppBridge implements WebAppSensors.Listener {
         break;
       case "web_app_hide_keyboard":
         controller.hideSoftwareKeyboard();
-        break;
-      default:
-        Log.v("Unknown mini app event: %s", eventType);
         break;
     }
   }

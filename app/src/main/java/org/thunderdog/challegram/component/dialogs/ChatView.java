@@ -943,7 +943,7 @@ public class ChatView extends BaseView implements TdlibSettingsManager.Preferenc
     avatarReceiver.forceAllowOnline(!isSelected.getValue(), 1f - isSelected.getFloatValue());
     layoutReceiver();
     TopicIcon topicIcon = chat.getTopicIcon();
-    if (topicIcon != null && !topicIcon.needPlaceholder()) {
+    if (topicIcon != null && topicIcon.hasDrawable(topicIconReceiver)) {
       topicIcon.draw(c, topicIconReceiver, avatarReceiver.getLeft(), avatarReceiver.getTop(), avatarReceiver.getRight(), avatarReceiver.getBottom());
     } else {
       if (avatarReceiver.needPlaceholder()) {

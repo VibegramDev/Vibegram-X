@@ -1229,10 +1229,10 @@ public final class WebApp {
   }
 
   /** {@code request} is an {@code android.webkit.PermissionRequest}, which API 16 can't load. */
-  static void onPermissionRequest (ViewController<?> context, String botName, Object request) {
+  static void onPermissionRequest (ViewController<?> context, String botName, Object request, me.vkryl.core.lambda.FutureBool isCurrent) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
       WebAppPermissions.onPermissionRequest(context, botName,
-        (android.webkit.PermissionRequest) request);
+        (android.webkit.PermissionRequest) request, isCurrent);
     }
   }
 
@@ -1240,12 +1240,13 @@ public final class WebApp {
     ViewController<?> context,
     String botName,
     String origin,
-    GeolocationPermissions.Callback callback
+    GeolocationPermissions.Callback callback,
+    me.vkryl.core.lambda.FutureBool isCurrent
   ) {
     askPermission(context, botName, R.string.vg_BotWebViewRequestGeolocationPermission,
       new String[] {
       Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION
-    }, granted -> callback.invoke(origin, granted, false));
+    }, isCurrent, granted -> callback.invoke(origin, granted && isCurrent.getBoolValue(), false));
   }
 
   static void askPermission (
@@ -1253,6 +1254,7 @@ public final class WebApp {
     String botName,
     int textRes,
     String[] permissions,
+    me.vkryl.core.lambda.FutureBool isCurrent,
     RunnableBool onResult
   ) {
     final boolean[] allowed = new boolean[1];
@@ -1262,7 +1264,7 @@ public final class WebApp {
     b.setPositiveButton(Lang.getString(R.string.Allow), (dialog, which) -> allowed[0] = true);
     b.setNegativeButton(Lang.getString(R.string.Cancel), null);
     b.setOnDismissListener(dialog -> {
-      if (!allowed[0]) {
+      if (!allowed[0] || !isCurrent.getBoolValue()) {
         onResult.runWithBool(false);
         return;
       }
@@ -1272,7 +1274,7 @@ public final class WebApp {
         return;
       }
       activity.requestCustomPermissions(permissions, (code, requested, grantResults, grantCount) ->
-        onResult.runWithBool(grantCount == requested.length));
+        onResult.runWithBool(grantCount == requested.length && isCurrent.getBoolValue()));
     });
     if (context.showAlert(b) == null) {
       onResult.runWithBool(false);

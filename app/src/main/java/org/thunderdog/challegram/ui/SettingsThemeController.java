@@ -994,10 +994,8 @@ public class SettingsThemeController extends RecyclerViewController<SettingsThem
       SettingsCloudIconController c = new SettingsCloudIconController(context, tdlib);
       c.setArguments(new SettingsCloudController.Args<>(this));
       navigateTo(c);
-    } else if (viewId == R.id.btn_earpieceMode) {
-      showEarpieceOptions(false);
-    } else if (viewId == R.id.btn_earpieceModeVideo) {
-      showEarpieceOptions(true);
+    } else if (viewId == R.id.btn_earpieceMode || viewId == R.id.btn_earpieceModeVideo) {
+      showEarpieceOptions(this, adapter, viewId, viewId == R.id.btn_earpieceModeVideo);
     } else if (viewId == R.id.btn_autoplayGIFs) {
       Settings.instance().setAutoplayGIFs(adapter.toggleView(v));
     } else if (viewId == R.id.btn_cameraSetting) {
@@ -1738,15 +1736,14 @@ public class SettingsThemeController extends RecyclerViewController<SettingsThem
     }).setAllowResize(false)); //.setHeaderItem(new SettingItem(SettingItem.TYPE_INFO, 0, 0, UI.getString(R.string.MarkdownHint), false))
   }
 
-  private void showEarpieceOptions (boolean isVideo) {
+  static void showEarpieceOptions (ViewController<?> controller, SettingsAdapter adapter, @IdRes int settingId, boolean isVideo) {
     int earpieceMode = Settings.instance().getEarpieceMode(isVideo);
-    int settingId = isVideo ? R.id.btn_earpieceModeVideo : R.id.btn_earpieceMode;
     ListItem item1 = new ListItem(ListItem.TYPE_RADIO_OPTION, R.id.btn_earpieceMode_never, 0, R.string.EarpieceModeNever, settingId, earpieceMode == Settings.EARPIECE_MODE_NEVER);
     ListItem item2 = new ListItem(ListItem.TYPE_RADIO_OPTION, R.id.btn_earpieceMode_proximity, 0, R.string.EarpieceModeProximity, settingId, earpieceMode == Settings.EARPIECE_MODE_PROXIMITY);
     ListItem[] items = isVideo ? new ListItem[] {item1, item2} : new ListItem[] {
       item1, item2, new ListItem(ListItem.TYPE_RADIO_OPTION, R.id.btn_earpieceMode_always, 0, R.string.EarpieceModeAlways, settingId, earpieceMode == Settings.EARPIECE_MODE_ALWAYS)
     };
-    showSettings(new SettingsWrapBuilder(settingId).setRawItems(items).setAllowResize(false).setIntDelegate((id, result) -> {
+    controller.showSettings(new SettingsWrapBuilder(settingId).setRawItems(items).setAllowResize(false).setIntDelegate((id, result) -> {
       int newMode = earpieceMode;
       final int resultId = result.get(settingId);
       if (resultId == R.id.btn_earpieceMode_never) {

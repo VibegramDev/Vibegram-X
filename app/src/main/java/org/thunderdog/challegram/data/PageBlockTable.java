@@ -55,26 +55,12 @@ public class PageBlockTable extends PageBlock implements Destroyable {
   public PageBlockTable (ViewController<?> context, TdApi.PageBlockTable block, int quoteLevel, @Nullable TdlibUi.UrlOpenParameters openParameters) {
     super(context, block, quoteLevel);
 
-    final LongSparseIntArray keys = new LongSparseIntArray(50);
     final ArrayList<Cell> cellsList = new ArrayList<>();
-
-    int currentIndexY = 0;
-    for (TdApi.PageBlockTableCell[] rowCells : block.cells) {
-      int currentIndexX = 0;
-      for (TdApi.PageBlockTableCell cell : rowCells) {
-        while (keys.get(currentIndexX, 0) > 0) {
-          currentIndexX += 1;
-        }
-        cellsList.add(new Cell(this, cell, currentIndexX, currentIndexY, FormattedText.parseRichText(context, cell.text, openParameters)));
-        for (int x = 0; x < cell.colspan; x++) {
-          long key = currentIndexX + x;
-          keys.put(key, Math.max(cell.rowspan, keys.get(key, 0)));
-        }
-        currentIndexX += cell.colspan;
-      }
-      currentIndexY += 1;
-      for (int a = 0; a < keys.size(); a++) {
-        keys.setValueAt(a, Math.max(keys.valueAt(a) - 1, 0));
+    final int[][] columns = cellColumns(block.cells);
+    for (int y = 0; y < block.cells.length; y++) {
+      for (int i = 0; i < block.cells[y].length; i++) {
+        TdApi.PageBlockTableCell cell = block.cells[y][i];
+        cellsList.add(new Cell(this, cell, columns[y][i], y, FormattedText.parseRichText(context, cell.text, openParameters)));
       }
     }
 
@@ -89,6 +75,36 @@ public class PageBlockTable extends PageBlock implements Destroyable {
     this.cellsList = cellsList.toArray(new Cell[0]);
     this.totalColumnsCount = columnsCount;
     this.totalRowsCount = rowsCount;
+  }
+
+  /**
+   * Grid column of every cell: a cell is placed in the first column of its row that isn't covered
+   * by a cell spanning several rows above it.
+   */
+  public static int[][] cellColumns (TdApi.PageBlockTableCell[][] rows) {
+    final LongSparseIntArray keys = new LongSparseIntArray(50);
+    final int[][] columns = new int[rows.length][];
+    for (int y = 0; y < rows.length; y++) {
+      TdApi.PageBlockTableCell[] rowCells = rows[y];
+      columns[y] = new int[rowCells.length];
+      int currentIndexX = 0;
+      for (int i = 0; i < rowCells.length; i++) {
+        TdApi.PageBlockTableCell cell = rowCells[i];
+        while (keys.get(currentIndexX, 0) > 0) {
+          currentIndexX += 1;
+        }
+        columns[y][i] = currentIndexX;
+        for (int x = 0; x < cell.colspan; x++) {
+          long key = currentIndexX + x;
+          keys.put(key, Math.max(cell.rowspan, keys.get(key, 0)));
+        }
+        currentIndexX += cell.colspan;
+      }
+      for (int a = 0; a < keys.size(); a++) {
+        keys.setValueAt(a, Math.max(keys.valueAt(a) - 1, 0));
+      }
+    }
+    return columns;
   }
 
   @Override

@@ -8,6 +8,7 @@
   <item type="id" name="nav_header" />
 
   <item type="id" name="menu_main" />
+  <item type="id" name="menu_main_phone" />
   <item type="id" name="menu_iv" />
   <item type="id" name="menu_help" />
   <item type="id" name="menu_login" />
@@ -181,6 +182,11 @@
   <item type="id" name="controller_contacts" />
   <item type="id" name="controller_chats" />
   <item type="id" name="controller_forumTopics" />
+  <item type="id" name="controller_forumTopicEditor" />
+  <item type="id" name="controller_forumTopicEmoji" />
+  <item type="id" name="menu_forumTopicEditor" />
+  <item type="id" name="menu_forumTopicSelection" />
+  <item type="id" name="btn_selectForumTopics" />
   <item type="id" name="controller_main" />
   <item type="id" name="controller_call_list" />
   <item type="id" name="controller_call" />
@@ -364,6 +370,9 @@
   <item type="id" name="btn_closeTopic" />
   <item type="id" name="btn_reopenTopic" />
   <item type="id" name="btn_editTopic" />
+  <item type="id" name="btn_topicActions" />
+  <item type="id" name="btn_toggleGeneralTopic" />
+  <item type="id" name="btn_reorderTopicPins" />
   <item type="id" name="btn_deleteTopic" />
   <item type="id" name="btn_createTopic" />
   <item type="id" name="btn_filterTopic" />

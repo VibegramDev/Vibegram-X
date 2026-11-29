@@ -307,7 +307,7 @@ public class ChatHeaderView extends ComplexHeaderView {
     super.onDraw(c);
 
     // The custom emoji of the topic over the letter placeholder, once loaded
-    if (topicIcon != null && !topicIcon.needPlaceholder()) {
+    if (topicIcon != null && topicIcon.hasDrawable(topicIconReceiver)) {
       AvatarReceiver avatarReceiver = getAvatarReceiver();
       int left = avatarReceiver.getLeft(), top = avatarReceiver.getTop(), right = avatarReceiver.getRight(), bottom = avatarReceiver.getBottom();
       c.drawCircle((left + right) / 2f, (top + bottom) / 2f, (right - left) / 2f, Paints.fillingPaint(Theme.headerColor()));

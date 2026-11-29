@@ -81,7 +81,16 @@ public abstract class TdlibDataManager<Key, Value extends TdApi.Object, Result e
     synchronized (dataLock) {
       contextId++;
       entries.clear();
-      // TODO cancel all pending requests
+      // Old callbacks are ignored. Keep the keys and their listeners for the new client.
+      postponedKeys.addAll(loadingKeys);
+      loadingKeys.clear();
+    }
+  }
+
+  @Override
+  public final void onPerformStartup (boolean isAfterRestart) {
+    if (isAfterRestart) {
+      performPostponedRequestsDelayed();
     }
   }
 
@@ -119,6 +128,15 @@ public abstract class TdlibDataManager<Key, Value extends TdApi.Object, Result e
     void onEntryFound (T entry, boolean inPlace);
   }
 
+  /** Drop only the error observed by the caller, not a newer result from TDLib. */
+  protected final void evictFailedEntry (Key key, Result expected) {
+    synchronized (dataLock) {
+      if (entries.get(key) == expected && expected.isNotFound() && !loadingKeys.contains(key)) {
+        entries.remove(key);
+      }
+    }
+  }
+
   @UiThread
   @Nullable
   public final Result findOrRequest (Key key, @Nullable Callback<Result> callback) {
@@ -150,7 +168,10 @@ public abstract class TdlibDataManager<Key, Value extends TdApi.Object, Result e
     synchronized (dataLock) {
       Result entry = entries.get(key);
       if (entry != null) {
-        return entry;
+        if (!isCacheEntryExpired(entry)) {
+          return entry;
+        }
+        entries.remove(key);
       }
       if (!loadingKeys.contains(key)) {
         postponedKeys.add(key);
@@ -164,6 +185,10 @@ public abstract class TdlibDataManager<Key, Value extends TdApi.Object, Result e
       }
       return null;
     }
+  }
+
+  protected boolean isCacheEntryExpired (Result entry) {
+    return false;
   }
 
   private void addWatcherImpl (Key key, Watcher<Key, Value, Result> watcher) {
@@ -252,13 +277,15 @@ public abstract class TdlibDataManager<Key, Value extends TdApi.Object, Result e
   @TdlibThread
   private void processEntry (int contextId, Result entry) {
     List<Watcher<Key, Value, Result>> watcherList;
+    ReferenceList<Watcher<Key, Value, Result>> referenceList;
     synchronized (dataLock) {
       if (this.contextId != contextId)
         return;
       entries.put(entry.key, entry);
+      loadingKeys.remove(entry.key);
       watcherList = watchers.remove(entry.key);
+      referenceList = watcherReferences.removeAll(entry.key);
     }
-    ReferenceList<Watcher<Key, Value, Result>> referenceList = watcherReferences.removeAll(entry.key);
     if (referenceList != null) {
       for (Watcher<Key, Value, Result> watcher : referenceList) {
         watcher.onEntryLoaded(this, entry);
@@ -269,11 +296,6 @@ public abstract class TdlibDataManager<Key, Value extends TdApi.Object, Result e
       for (Watcher<Key, Value, Result> watcher : watcherList) {
         watcher.onEntryLoaded(this, entry);
       }
-    }
-    synchronized (dataLock) {
-      if (this.contextId != contextId)
-        return;
-      loadingKeys.remove(entry.key);
     }
   }
 

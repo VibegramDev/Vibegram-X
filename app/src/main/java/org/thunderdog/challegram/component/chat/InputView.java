@@ -781,10 +781,7 @@ public class InputView extends NoClipEditText implements InlineSearchContext.Cal
     if (start < 0 || end < 0 || start > getText().length() || end > getText().length()) {
       return;
     }
-    ViewController<?> c = controller;
-    if (c == null && inputListener instanceof ViewController<?>) {
-      c = (ViewController<?>) inputListener;
-    }
+    ViewController<?> c = getFormattingController();
     if (c != null) {
       String existingUrl = existingSpan != null ? existingSpan.getURL() : null;
       c.openInputAlert(Lang.getString(R.string.CreateLink), Lang.getString(R.string.URL), R.string.CreateLinkDone, R.string.CreateLinkCancel, existingUrl, (inputView, result) -> {
@@ -809,10 +806,7 @@ public class InputView extends NoClipEditText implements InlineSearchContext.Cal
     if (start < 0 || end < 0 || start > getText().length() || end > getText().length()) {
       return;
     }
-    ViewController<?> c = controller;
-    if (c == null && inputListener instanceof ViewController<?>) {
-      c = (ViewController<?>) inputListener;
-    }
+    ViewController<?> c = getFormattingController();
     if (c != null) {
       if (StringUtils.isEmpty(result)) {
         if (existingSpan != null) {
@@ -824,6 +818,10 @@ public class InputView extends NoClipEditText implements InlineSearchContext.Cal
         setSpan(start, end, new TdApi.TextEntityTypeTextUrl(result));
       }
     }
+  }
+
+  private ViewController<?> getFormattingController () {
+    return controller != null ? controller : inputListener instanceof ViewController<?> viewController ? viewController : boundController;
   }
 
   public void restartTextChange () {

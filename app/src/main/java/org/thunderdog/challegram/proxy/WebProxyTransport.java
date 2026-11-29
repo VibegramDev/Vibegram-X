@@ -105,6 +105,8 @@ public final class WebProxyTransport {
   // In background the carrier is still restarted (pushes are fetched through the proxy), but rarely:
   // onForeground() reconnects at once.
   private static final long RESTART_DELAY_BACKGROUND_MS = 5 * 60_000L;
+  /** A bridge page that hasn't completed INIT and WELCOME by then is restarted instead of holding the streams forever */
+  private static final long HANDSHAKE_TIMEOUT_MS = 30_000L;
 
   private static final String BASE64_PREFIX = "tproxy-base64:";
   private static final int MAX_BASE64_LENGTH = ((FRAME_HEADER + FRAME_MAX_PAYLOAD + 2) / 3) * 4;
@@ -370,22 +372,29 @@ public final class WebProxyTransport {
   // Loopback server
 
   private void acceptLoop () {
+    long retryDelayMs = 1000;
     while (true) {
       final Socket socket;
       try {
         socket = serverSocket.accept();
+        retryDelayMs = 1000;
       } catch (Exception e) {
         synchronized (lock) {
-          if (stopped) {
+          if (stopped || serverSocket.isClosed()) {
+            return;
+          }
+          Log.e("WEB proxy: accept failed", e);
+          // A transient failure (for example EMFILE) must not invalidate the port already held by TDLib.
+          // Keep the listener bound and back off; stop() wakes this wait and closes it normally.
+          try {
+            lock.wait(retryDelayMs);
+          } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
             return;
           }
         }
-        // Nobody would serve the port anymore: the closed server makes the registry start a new transport.
-        Log.e("WEB proxy: accept failed", e);
-        try {
-          serverSocket.close();
-        } catch (Exception ignore) { }
-        return;
+        retryDelayMs = Math.min(30_000, retryDelayMs * 2);
+        continue;
       }
       try {
         socket.setTcpNoDelay(true);
@@ -556,6 +565,15 @@ public final class WebProxyTransport {
       return;
     }
     view.loadUrl(bridgeUrl);
+    UI.post(() -> {
+      boolean connected;
+      synchronized (lock) {
+        connected = carrierConnected;
+      }
+      if (!connected) {
+        failWebView(view);
+      }
+    }, HANDSHAKE_TIMEOUT_MS);
   }
 
   private void failWebView (WebView source) {
@@ -620,16 +638,21 @@ public final class WebProxyTransport {
       }
       try {
         carrierExecutor.execute(() -> {
+          // Frames queued by a carrier that has been reset since must not touch the next one
+          if (!isCurrentCarrier(sourceReplyProxy)) {
+            return;
+          }
+          boolean ok;
           try {
             byte[] decoded = Base64.decode(data.substring(BASE64_PREFIX.length()), Base64.NO_WRAP);
-            if (decoded.length < FRAME_HEADER || decoded.length > FRAME_HEADER + FRAME_MAX_PAYLOAD) {
-              failCarrier();
-              return;
-            }
-            processFrames(decoded);
+            ok = decoded.length >= FRAME_HEADER && decoded.length <= FRAME_HEADER + FRAME_MAX_PAYLOAD
+              && processFrames(decoded, sourceReplyProxy);
           } catch (IllegalArgumentException e) {
             Log.e("WEB proxy: bad frame", e);
-            failCarrier();
+            ok = false;
+          }
+          if (!ok) {
+            failCarrier(sourceReplyProxy);
           }
         });
       } catch (Exception ignore) { /* executor is shut down */ }
@@ -702,12 +725,18 @@ public final class WebProxyTransport {
 
   // Frames
 
-  private void processFrames (byte[] input) {
+  private boolean isCurrentCarrier (JavaScriptReplyProxy carrier) {
+    synchronized (lock) {
+      return !stopped && replyProxy == carrier;
+    }
+  }
+
+  /** @return false on a protocol error: the caller drops the carrier */
+  private boolean processFrames (byte[] input, JavaScriptReplyProxy carrier) {
     int offset = 0;
     while (offset < input.length) {
       if (input.length - offset < FRAME_HEADER) {
-        failCarrier();
-        return;
+        return false;
       }
       int type = input[offset] & 0xff;
       int streamId = (input[offset + 1] & 0xff) << 16
@@ -719,24 +748,26 @@ public final class WebProxyTransport {
         | (input[offset + 7] & 0xffL);
       long end = offset + FRAME_HEADER + length;
       if (length > FRAME_MAX_PAYLOAD || end > input.length) {
-        failCarrier();
-        return;
+        return false;
       }
       byte[] payload = new byte[(int) length];
       System.arraycopy(input, offset + FRAME_HEADER, payload, 0, payload.length);
-      if (!processFrame(type, streamId, payload)) {
-        failCarrier();
-        return;
+      if (!processFrame(type, streamId, payload, carrier)) {
+        return false;
       }
       offset = (int) end;
     }
+    return true;
   }
 
-  private boolean processFrame (int type, int streamId, byte[] payload) {
-    if (streamId == 0) {
-      if (type == FRAME_WELCOME && payload.length == 0) {
-        synchronized (lock) {
-          if (stopped || carrierConnected) {
+  private boolean processFrame (int type, int streamId, byte[] payload, JavaScriptReplyProxy carrier) {
+    synchronized (lock) {
+      if (stopped || replyProxy != carrier) {
+        return true; // A queued frame of an earlier carrier cannot mutate the replacement.
+      }
+      if (streamId == 0) {
+        if (type == FRAME_WELCOME && payload.length == 0) {
+          if (carrierConnected) {
             return false;
           }
           carrierConnected = true;
@@ -746,65 +777,53 @@ public final class WebProxyTransport {
             sendFrame(FRAME_OPEN, stream.id, null);
           }
           lock.notifyAll();
+          Log.i("WEB proxy: carrier connected");
+          return true;
+        } else if (type == FRAME_PING && payload.length <= 64) {
+          sendFrame(FRAME_PONG, 0, payload);
+          return true;
         }
-        Log.i("WEB proxy: carrier connected");
-        return true;
-      } else if (type == FRAME_PING && payload.length <= 64) {
-        sendFrame(FRAME_PONG, 0, payload);
-        return true;
+        return false; // FRAME_BYE and everything else: drop the carrier.
       }
-      // FRAME_BYE and everything else: drop the carrier
-      return false;
-    }
-    final Stream stream;
-    synchronized (lock) {
-      stream = streams.get(streamId);
+      final Stream stream = streams.get(streamId);
       if (stream == null) {
         return type == FRAME_DATA || type == FRAME_WINDOW || type == FRAME_CLOSE;
       }
-    }
-    if (type == FRAME_DATA) {
-      if (payload.length == 0) {
-        return false;
-      }
-      final boolean startWriter;
-      synchronized (lock) {
-        if (streams.get(stream.id) != stream || stream.finishing) {
+      if (type == FRAME_DATA) {
+        if (payload.length == 0) {
+          return false;
+        }
+        if (stream.finishing) {
           return true;
         }
         if (stream.receiveWindow < payload.length) {
           return false;
         }
-        // Queued bytes are bounded by the window: it is returned only once they reach the socket.
+        // Return the window only after queued bytes reach the socket.
         stream.receiveWindow -= payload.length;
         stream.incoming.add(payload);
-        startWriter = !stream.writing;
+        final boolean startWriter = !stream.writing;
         stream.writing = true;
-      }
-      if (startWriter) {
-        try {
-          ioExecutor.execute(() -> writeLoop(stream));
-        } catch (Exception ignore) { /* executor is shut down */ }
-      }
-      return true;
-    } else if (type == FRAME_WINDOW && payload.length == 4) {
-      long amount = ByteBuffer.wrap(payload).getInt() & 0xffffffffL;
-      if (amount == 0) {
-        return false;
-      }
-      synchronized (lock) {
-        if (stream.sendWindow > 0xffffffffL - amount) {
+        if (startWriter) {
+          try {
+            ioExecutor.execute(() -> writeLoop(stream));
+          } catch (Exception ignore) { /* executor is shut down */ }
+        }
+        return true;
+      } else if (type == FRAME_WINDOW && payload.length == 4) {
+        long amount = ByteBuffer.wrap(payload).getInt() & 0xffffffffL;
+        if (amount == 0 || stream.sendWindow > 0xffffffffL - amount) {
           return false;
         }
         stream.sendWindow += amount;
         lock.notifyAll();
+        return true;
+      } else if (type == FRAME_CLOSE && payload.length == 0) {
+        closeStream(stream, false);
+        return true;
       }
-      return true;
-    } else if (type == FRAME_CLOSE && payload.length == 0) {
-      closeStream(stream, false);
-      return true;
+      return false;
     }
-    return false;
   }
 
   private void writeLoop (Stream stream) {
@@ -928,10 +947,15 @@ public final class WebProxyTransport {
   }
 
   private void failCarrier () {
+    failCarrier(null);
+  }
+
+  /** @param carrier when set, only this carrier is dropped: a later one is left alone */
+  private void failCarrier (@Nullable JavaScriptReplyProxy carrier) {
     final ArrayList<Stream> close;
     final long delay;
     synchronized (lock) {
-      if (stopped || restartScheduled) {
+      if (stopped || restartScheduled || (carrier != null && replyProxy != carrier)) {
         return;
       }
       restartScheduled = true;

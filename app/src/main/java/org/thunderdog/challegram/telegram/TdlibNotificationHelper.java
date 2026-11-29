@@ -16,6 +16,7 @@ package org.thunderdog.challegram.telegram;
 
 import android.content.Context;
 import android.os.Build;
+import android.os.PowerManager;
 
 import androidx.annotation.AnyThread;
 import androidx.annotation.NonNull;
@@ -147,7 +148,7 @@ public class TdlibNotificationHelper implements Iterable<TdlibNotificationGroup>
     boolean needRebuild = false;
     for (TdApi.NotificationGroup rawGroup : update.groups) {
       if (accept(rawGroup.type)) {
-        rawGroup.notifications = filterMutedForumTopicNotifications(rawGroup.type, rawGroup.id, rawGroup.notifications);
+        rawGroup.notifications = filterForumTopicNotifications(rawGroup.type, rawGroup.chatId, rawGroup.id, rawGroup.notifications);
         TdlibNotificationGroup group = new TdlibNotificationGroup(tdlib, rawGroup);
         if (!group.isEmpty()) {
           groups.put(rawGroup.id, group);
@@ -171,24 +172,40 @@ public class TdlibNotificationHelper implements Iterable<TdlibNotificationGroup>
 
   private boolean haveRebuilt;
 
-  /** Drops notifications about messages in forum topics muted by their own notification settings. */
-  private TdApi.Notification[] filterMutedForumTopicNotifications (TdApi.NotificationGroupType groupType, int notificationGroupId, @Nullable TdApi.Notification[] notifications) {
+  @SuppressWarnings("deprecation")
+  private boolean isScreenInteractive () {
+    PowerManager power = (PowerManager) AppContext.get().getSystemService(Context.POWER_SERVICE);
+    return power != null && (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT_WATCH ? power.isInteractive() : power.isScreenOn());
+  }
+
+  /** Suppress incoming message notifications from the entire visible forum, not just its selected topic. */
+  private TdApi.Notification[] filterForumTopicNotifications (TdApi.NotificationGroupType groupType, long chatId, int notificationGroupId, @Nullable TdApi.Notification[] notifications) {
     if (notifications == null || notifications.length == 0) {
       return notifications;
     }
     final boolean isMention = groupType.getConstructor() == TdApi.NotificationGroupTypeMentions.CONSTRUCTOR;
+    final boolean openedForum = tdlib.isForumChatVisible(chatId) && isScreenInteractive();
     List<TdApi.Notification> result = null;
     for (int i = 0; i < notifications.length; i++) {
       TdApi.Notification notification = notifications[i];
-      boolean isMuted = false;
+      boolean suppress = false;
       if (notification.type.getConstructor() == TdApi.NotificationTypeNewMessage.CONSTRUCTOR) {
         TdApi.Message message = ((TdApi.NotificationTypeNewMessage) notification.type).message;
-        if (message.topicId != null && message.topicId.getConstructor() == TdApi.MessageTopicForum.CONSTRUCTOR) {
-          isMuted = tdlib.isForumTopicNotificationMuted(message.chatId, ((TdApi.MessageTopicForum) message.topicId).forumTopicId, isMention || message.containsUnreadMention, notificationGroupId, notification.id);
+        suppress = openedForum;
+        if (!suppress && message.topicId != null && message.topicId.getConstructor() == TdApi.MessageTopicForum.CONSTRUCTOR) {
+          int topicId = ((TdApi.MessageTopicForum) message.topicId).forumTopicId;
+          suppress = tdlib.isForumTopicNotificationMuted(message.chatId, topicId, isMention || message.containsUnreadMention);
+        }
+      } else if (notification.type.getConstructor() == TdApi.NotificationTypeNewPushMessage.CONSTRUCTOR) {
+        // TDLib's preview has no topic ID. Keep the existing cold-cache/mute policy.
+        suppress = openedForum;
+        if (!suppress && ChatId.isSupergroup(chatId)) {
+          TdApi.Supergroup supergroup = tdlib.chatToSupergroup(chatId);
+          suppress = supergroup == null || supergroup.isForum;
         }
       }
-      if (isMuted) {
-        TDLib.Tag.notifications("Filtering notification %d from muted forum topic, chatId=%d", notification.id, ((TdApi.NotificationTypeNewMessage) notification.type).message.chatId);
+      if (suppress) {
+        TDLib.Tag.notifications("Filtering forum notification %d, chatId=%d, groupId=%d", notification.id, chatId, notificationGroupId);
         if (result == null) {
           result = new ArrayList<>(notifications.length);
           for (int j = 0; j < i; j++) {
@@ -207,7 +224,7 @@ public class TdlibNotificationHelper implements Iterable<TdlibNotificationGroup>
       return;
     boolean isSilent = update.notificationSoundId == 0;
     if (update.addedNotifications != null && update.addedNotifications.length > 0) {
-      update.addedNotifications = filterMutedForumTopicNotifications(update.type, update.notificationGroupId, update.addedNotifications);
+      update.addedNotifications = filterForumTopicNotifications(update.type, update.chatId, update.notificationGroupId, update.addedNotifications);
       if (update.addedNotifications.length == 0) {
         isSilent = true;
       }

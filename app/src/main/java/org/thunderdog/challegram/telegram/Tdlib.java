@@ -2708,25 +2708,17 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
 
   /**
    * Checks whether a notification comes from a topic muted by its own settings: TDLib applies only chat-level ones.
-   * The notification queue is shared by all accounts and must not wait for TDLib, so a topic that isn't known yet
-   * is requested, and the notification is removed afterwards if the topic turns out to be muted.
+   * The notification queue must not wait for TDLib. Suppress notifications until the topic settings are known.
    */
-  boolean isForumTopicNotificationMuted (long chatId, int topicId, boolean isMention, int notificationGroupId, int notificationId) {
+  boolean isForumTopicNotificationMuted (long chatId, int topicId, boolean isMention) {
     TdlibForumTopicManager.Key key = new TdlibForumTopicManager.Key(chatId, topicId);
     Boolean isMuted = topics.isNotificationMuted(key, isMention);
     if (isMuted != null) {
       return isMuted;
     }
-    final boolean[] isMutedInPlace = new boolean[1];
-    topics.findOrRequest(key, (entry, inPlace) -> {
-      boolean muted = Boolean.TRUE.equals(topics.isNotificationMuted(key, isMention));
-      if (inPlace) {
-        isMutedInPlace[0] = muted;
-      } else if (muted) {
-        client().send(new TdApi.RemoveNotification(notificationGroupId, notificationId), okHandler());
-      }
-    });
-    return isMutedInPlace[0];
+    topics.requestNotificationSettings(key);
+    // A lookup or update may have won the race while the notification queue was checking the cache.
+    return !Boolean.FALSE.equals(topics.isNotificationMuted(key, isMention));
   }
 
   public @Nullable TdApi.Chat chat (long chatId) {
@@ -3432,6 +3424,10 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
     return supergroup != null && supergroup.isForum;
   }
 
+  public boolean isForumChat (long chatId) {
+    return isForum(chatId) || isBotForum(chatId);
+  }
+
   /** Chat with a bot that has topics: it opens as topics, like a forum. */
   public boolean isBotForum (long chatId) {
     TdApi.UserTypeBot bot = chatBotType(chatId);
@@ -3444,7 +3440,7 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
     return bot != null && bot.hasTopics && bot.allowsUsersToCreateTopics;
   }
 
-  private @Nullable TdApi.UserTypeBot chatBotType (long chatId) {
+  @Nullable TdApi.UserTypeBot chatBotType (long chatId) {
     TdApi.User user = chatUser(chatId);
     if (user != null && user.type.getConstructor() == TdApi.UserTypeBot.CONSTRUCTOR) {
       return (TdApi.UserTypeBot) user.type;
@@ -3771,7 +3767,7 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
         return;
       }
     }
-    client().send(new TdApi.GetForumTopic(chatId, topicId), result -> {
+    topics.refreshTopic(chatId, topicId, topic -> {
       boolean needRefresh;
       synchronized (dataLock) {
         ForumUnreadTopics unreadTopics = forumUnreadTopics.get(chatId);
@@ -3780,8 +3776,7 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
         }
         unreadTopics.refreshingTopics.remove(topicId);
         needRefresh = unreadTopics.pendingRefreshTopics.remove(topicId);
-        if (result.getConstructor() == TdApi.ForumTopic.CONSTRUCTOR) {
-          TdApi.ForumTopic topic = (TdApi.ForumTopic) result;
+        if (topic != null) {
           if (topic.unreadCount > 0 && !topic.info.isHidden) {
             unreadTopics.topics.put(topicId, topic.lastMessage != null ? topic.lastMessage.id : Long.MAX_VALUE);
             unreadTopics.unreadMessageCounts.put(topicId, topic.unreadCount);
@@ -5234,6 +5229,16 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
 
   // Chat open/close
 
+  private final VisibleForumChats visibleForumChats = new VisibleForumChats();
+
+  public void trackVisibleForumChat (Object owner, long chatId) {
+    visibleForumChats.set(owner, chatId != 0 && isForumChat(chatId) ? chatId : 0);
+  }
+
+  boolean isForumChatVisible (long chatId) {
+    return visibleForumChats.contains(chatId);
+  }
+
   private final LongSparseArray<ArrayList<ViewController<?>>> openedChats = new LongSparseArray<>(8);
   private final LongSparseIntArray openedChatsTimes = new LongSparseIntArray();
   private final Object chatOpenMutex = new Object();
@@ -6080,7 +6085,7 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
     client().send(new TdApi.TerminateSession(session.id), result -> {
       after.runWithData(result.getConstructor() == TdApi.Error.CONSTRUCTOR ? (TdApi.Error) result : null);
       if (result.getConstructor() == TdApi.Ok.CONSTRUCTOR) {
-        this.sessionsInfo = null;
+        invalidateSessions();
         listeners.notifySessionTerminated(session);
       }
     });
@@ -6092,7 +6097,7 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
         after.runWithData(result.getConstructor() == TdApi.Error.CONSTRUCTOR ? (TdApi.Error) result : null);
       }
       if (result.getConstructor() == TdApi.Ok.CONSTRUCTOR) {
-        this.sessionsInfo = null;
+        invalidateSessions();
         listeners.notifyAllSessionsTerminated(currentSession);
       }
     });
@@ -6104,10 +6109,18 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
         after.runWithData(result.getConstructor() == TdApi.Error.CONSTRUCTOR ? (TdApi.Error) result : null);
       }
       if (result.getConstructor() == TdApi.Ok.CONSTRUCTOR) {
-        this.sessionsInfo = null;
+        invalidateSessions();
         listeners.notifyInactiveSessionTtlChanged(ttlDays);
       }
     });
+  }
+
+  /** A list requested before this call is stale: getSessions() asks again instead of caching it. */
+  private void invalidateSessions () {
+    synchronized (dataLock) {
+      sessionsInfo = null;
+      sessionsChangeCount++;
+    }
   }
 
   public void onSessionCanAcceptCallsChanged (long sessionId, boolean canAcceptCalls) {
@@ -9869,7 +9882,6 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
     TdlibRouteSelector routeSelector;
     if (this.routeSelector == null || this.routeSelector.isEmpty()) {
       this.routeSelector = routeSelector = new TdlibRouteSelector(this,
-        settings.checkProxySetting(Settings.PROXY_FLAG_SWITCH_ALLOW_DIRECT),
         !byUserRequest ? effectiveProxyId : Settings.PROXY_ID_UNKNOWN
       );
     } else {
@@ -9889,13 +9901,9 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
         return;
       }
       ui().post(() -> {
-        if (!routeSelector.isCanceled() && isConnectingOrUpdating()) {
+        if (!routeSelector.isCanceled() && isConnectingOrUpdating() && !suggestedProxy.isDirect()) {
           routeSelector.markAsPending(suggestedProxy.id);
-          if (suggestedProxy.isDirect()) {
-            Settings.instance().disableProxy();
-          } else {
-            Settings.instance().addOrUpdateProxy(suggestedProxy.proxy, suggestedProxy.description, true, suggestedProxy.id);
-          }
+          Settings.instance().addOrUpdateProxy(suggestedProxy.proxy, suggestedProxy.description, true, suggestedProxy.id);
           // dispatch "Trying better route…"
           runOnTdlibThread(this::notifyConnectionDisplayStatusChanged);
         }

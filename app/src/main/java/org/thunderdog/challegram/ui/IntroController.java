@@ -772,7 +772,7 @@ public class IntroController extends ViewController<Void> implements GLSurfaceVi
     checkInProgress();
 
     // Step #5: Open sign-in screen
-    navigateTo(new PhoneController(context, getTdlib()));
+    navigateTo(PhoneController.forLogin(context, getTdlib()));
   }
 
   private void initLanguages () {

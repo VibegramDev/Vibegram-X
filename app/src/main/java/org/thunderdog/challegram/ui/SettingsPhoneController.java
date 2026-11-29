@@ -59,8 +59,7 @@ public class SettingsPhoneController extends RecyclerViewController<Void> implem
     if (v.getId() == R.id.btn_changePhoneNumber) {
       showOptions(Lang.getString(R.string.PhoneNumberAlert), new int[] {R.id.btn_edit, R.id.btn_cancel}, new String[] {Lang.getString(R.string.PhoneNumberChangeDone), Lang.getString(R.string.Cancel)}, null, new int[] {R.drawable.baseline_check_circle_24, R.drawable.baseline_cancel_24}, (itemView, id) -> {
         if (id == R.id.btn_edit) {
-          PhoneController c = new PhoneController(context, tdlib);
-          c.setMode(PhoneController.MODE_CHANGE_NUMBER);
+          PhoneController c = PhoneController.forChangingNumber(context, tdlib);
           navigateTo(c);
         }
         return true;

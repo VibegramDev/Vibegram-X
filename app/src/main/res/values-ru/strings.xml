@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Vibegram X: strings missing from the cloud language pack. Lang reads them in the app language
      (values-ru with the Russian pack), not in the system locale. -->
-<resources>
+<!-- _few and _many are Russian plural forms read by Lang.getBuiltinStringPluralized(): English values have only _one and _other -->
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="ExtraTranslation">
   <string name="ChatFoldersPositionSide">Сбоку</string>
   <string name="ChatFoldersPositionBelowSearch">Под поиском</string>
   <string name="TabletFoldersSide">Планшет: папки сбоку</string>
@@ -46,6 +47,7 @@
   <string name="Topics">Темы</string>
   <string name="NoTopics">Тем пока нет</string>
   <string name="vg_RetryLoadingTopics">Повторить загрузку тем</string>
+  <string name="vg_LoadMoreTopics">Загрузить ещё темы</string>
   <string name="vg_AccessibilityTab">Вкладка</string>
   <string name="LoadingTopics">Загрузка тем…</string>
   <string name="PinTopic">Закрепить тему</string>
@@ -68,6 +70,10 @@
   <string name="TopicIconChanged">Значок темы изменён</string>
   <string name="TopicWasClosed">Тема закрыта</string>
   <string name="TopicWasReopened">Тема открыта снова</string>
+  <string name="vg_ReorderTopicPins">Переставить закреплённые</string>
+  <string name="vg_TopicActions">Действия с темой</string>
+  <string name="vg_HideGeneralTopic">Скрыть основную</string>
+  <string name="vg_ShowGeneralTopic">Показать основную</string>
   <string name="GeneralTopicWasHidden">Тема «Основное» скрыта</string>
   <string name="GeneralTopicWasShown">Тема «Основное» показана</string>
   <string name="ViewAsChat">Показать как чат</string>
@@ -133,4 +139,12 @@
   <string name="ChatContentChecklistTasksToggled_few">Отметил(а) задачи (%1$s)</string>
   <string name="ChatContentChecklistTasksToggled_many">Отметил(а) задачи (%1$s)</string>
   <string name="ChatContentChecklistTasksToggled_other">Отметил(а) задачи (%1$s)</string>
+  <string name="vg_ChangeTopicColor">Сменить цвет</string>
+  <string name="vg_MoreTopicEmoji">Другие эмодзи</string>
+  <string name="vg_LoadingTopicIcons">Загрузка значков…</string>
+  <string name="vg_ForumTopicEditUnavailable">Недостаточно прав для изменения темы.</string>
+  <string name="vg_SelectForumTopics">Выбрать темы</string>
+  <string name="vg_CloseForumTopics">Закрыть темы</string>
+  <string name="vg_ReopenForumTopics">Открыть темы</string>
+  <string name="vg_DeleteForumTopicsConfirm">Удалить выбранные темы вместе с сообщениями?</string>
 </resources>

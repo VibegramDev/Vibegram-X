@@ -24,6 +24,8 @@
   <item type="id" name="btn_vgRemoveFee" />
   <item type="id" name="btn_vgStars" />
   <item type="id" name="btn_vgStarsEmpty" />
+  <item type="id" name="btn_vgStarsLoadError" />
+  <item type="id" name="btn_vgStarsRetry" />
   <item type="id" name="btn_vgStarsBuy" />
   <item type="id" name="btn_vgStarsHeader" />
   <item type="id" name="btn_vgOAuthAllowMessages" />
@@ -193,6 +195,8 @@
   <string name="vg_StarsTransactions">Transactions</string>
   <string name="vg_StarsTransactionsAll">All Transactions</string>
   <string name="vg_StarsTransactionsEmpty">No transactions yet</string>
+  <string name="vg_StarsTransactionsLoadError">Couldn’t load transactions</string>
+  <string name="vg_StarsTransactionsRetry">Retry</string>
   <string name="vg_StarsTransactionsIncoming">Incoming</string>
   <string name="vg_StarsTransactionsOutgoing">Outgoing</string>
   <string name="vg_StarsTypeMessageFor">Message for ⭐️%1$s</string>

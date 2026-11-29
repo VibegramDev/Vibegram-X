@@ -248,9 +248,9 @@ public class EditChatFolderController extends EditBaseController<EditChatFolderC
     super.setArguments(args);
     this.chatFolderId = args.chatFolderId;
     this.isArchive = args.isArchive;
-    this.originChatFolder =
-      args.isArchive ? TD.newChatFolder(args.chatFolderName) : args.chatFolder;
     this.editedChatFolder = args.chatFolder != null ? Td.copyOf(args.chatFolder) : TD.newChatFolder(args.chatFolderName);
+    this.originChatFolder = args.chatFolderId == NO_CHAT_FOLDER_ID && args.chatFolder == null
+      ? Td.copyOf(editedChatFolder) : args.chatFolder;
   }
 
   @Override
