@@ -157,6 +157,7 @@ public class SettingsBlockedController extends RecyclerViewController<TdApi.Bloc
   @Override
   public void onResult (TdApi.Object object) {
     if (object.getConstructor() != TdApi.MessageSenders.CONSTRUCTOR) {
+      runOnUiThreadOptional(() -> isLoadingMore = false);
       return;
     }
     final TdApi.MessageSenders senders = (TdApi.MessageSenders) object;
@@ -164,21 +165,17 @@ public class SettingsBlockedController extends RecyclerViewController<TdApi.Bloc
     for (TdApi.MessageSender sender : senders.senders) {
       parsedChats.add(parseSender(tdlib, sender, this.senders));
     }
-    if (!parsedChats.isEmpty()) {
-      tdlib.ui().post(() -> {
-        if (!isDestroyed()) {
-          isLoadingMore = false;
-          loadOffset += senders.senders.length;
-          canLoadMore = loadOffset <= senders.totalCount;
-          for (int i = parsedChats.size() - 1; i >= 0; i--) {
-            if (indexOfSender(parsedChats.get(i).getChatId()) != -1) {
-              parsedChats.remove(i);
-            }
-          }
-          addSenders(parsedChats);
+    runOnUiThreadOptional(() -> {
+      isLoadingMore = false;
+      loadOffset += senders.senders.length;
+      canLoadMore = senders.senders.length != 0 && loadOffset <= senders.totalCount;
+      for (int i = parsedChats.size() - 1; i >= 0; i--) {
+        if (indexOfSender(parsedChats.get(i).getChatId()) != -1) {
+          parsedChats.remove(i);
         }
-      });
-    }
+      }
+      addSenders(parsedChats);
+    });
   }
 
   private static TGUser parseSender (Tdlib tdlib, TdApi.MessageSender sender, ArrayList<TGUser> senders) {
@@ -301,7 +298,7 @@ public class SettingsBlockedController extends RecyclerViewController<TdApi.Bloc
     List<ListItem> out = adapter.getItems();
     ArrayUtils.ensureCapacity(out, out.size() + newSenders.size());
     for (TGUser user : newSenders) {
-      out.add(new ListItem(ListItem.TYPE_USER, R.id.user, 0, 0).setLongId(user.getUserId()));
+      out.add(new ListItem(ListItem.TYPE_USER, R.id.user, 0, 0).setLongId(user.getChatId()));
     }
     adapter.notifyItemRangeInserted(startIndex, newSenders.size());
   }
