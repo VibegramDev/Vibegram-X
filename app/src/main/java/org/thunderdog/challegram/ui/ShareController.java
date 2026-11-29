@@ -37,6 +37,7 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.RelativeLayout;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.annotation.DrawableRes;
@@ -994,7 +995,7 @@ public class ShareController extends TelegramViewController<ShareController.Args
   protected View onCreateView (Context context) {
     canShareLink = canShareLink();
 
-    headerCell = new DoubleHeaderView(context);
+    headerCell = new DoubleHeaderView(context, tdlib);
     headerCell.setTitle(R.string.SendTo);
     headerCell.initWithMargin(Screen.dp(56f) * getMenuItemCount(), false);
     headerCell.setThemedTextColor(ColorId.text, ColorId.textLight, this);
@@ -3987,15 +3988,12 @@ public class ShareController extends TelegramViewController<ShareController.Args
       popupLayout.hideWindow(true);
       displayChatList(Lang.getString(R.string.CategoryMain), ChatPosition.CHAT_LIST_MAIN);
     });
-    View.OnClickListener onItemClickListener = v -> {
-      PopupLayout popupLayout = PopupLayout.parentOf(v);
-      popupLayout.hideWindow(true);
-      TdApi.ChatFolderInfo chatFolderInfo = (TdApi.ChatFolderInfo) v.getTag();
-      displayChatList(TD.toCharSequence(chatFolderInfo.name), new TdApi.ChatListFolder(chatFolderInfo.id));
-    };
     for (TdApi.ChatFolderInfo chatFolderInfo : tdlib.chatFolders()) {
-      View itemView = menu.addItem(View.NO_ID, TD.toCharSequence(chatFolderInfo.name), TD.findFolderIcon(chatFolderInfo.icon, R.drawable.baseline_folder_24), /* icon */ null, onItemClickListener);
-      itemView.setTag(chatFolderInfo);
+      menu.addItem(tdlib, View.NO_ID, TD.toCharSequence(chatFolderInfo.name),
+        TD.findFolderIcon(chatFolderInfo.icon, R.drawable.baseline_folder_24), v -> {
+          PopupLayout.parentOf(v).hideWindow(true);
+          displayChatList(TD.toCharSequence(chatFolderInfo.name), new TdApi.ChatListFolder(chatFolderInfo.id));
+        });
     }
     menu.setAnchorMode(MenuMoreWrap.ANCHOR_MODE_HEADER);
     menu.setTranslationY(headerView.getTranslationY());
