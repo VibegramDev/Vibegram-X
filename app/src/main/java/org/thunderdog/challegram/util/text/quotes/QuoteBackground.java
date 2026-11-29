@@ -246,7 +246,7 @@ public class QuoteBackground implements StickyElements.Element {
   public int findCollapsedEnd () {
     // The first part after the lines that the collapsed quote shows, or partEnd when it's whole
     final int shownLineCount = parent.getCollapsedQuoteLineCount();
-    if (getLineCount() < shownLineCount + 2) {
+    if (getLineCount() <= shownLineCount) {
       return partEnd;
     }
     return findLinePart(shownLineCount);

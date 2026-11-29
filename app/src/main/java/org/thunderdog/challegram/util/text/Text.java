@@ -1662,12 +1662,12 @@ public class Text implements Runnable, Emoji.CountLimiter, CounterTextPart, List
   private void processEmoji (String in, int start, int end, @Nullable EmojiInfo info, ArrayList<TextPart> out, @Nullable TextEntity entity) {
     lastPart = null;
 
+    final int quoteFlags = quoteCheckAndMakeNewLines(in, start, end, out, entity);
     final int maxWidth = getPartMaxWidth(entity);
-    if (Math.max(currentX, getBlockLineStartX(entity)) + emojiSize > maxWidth) {
+    if (currentX > 0 && Math.max(currentX, getBlockLineStartX(entity)) + emojiSize > maxWidth) {
       newLineOrEllipsis(out, in);
     }
 
-    final int quoteFlags = quoteCheckAndMakeNewLines(in, start, end, out, entity);
     quoteShiftCords(quoteFlags, in, entity);
     TextPart part;
 
@@ -1989,9 +1989,11 @@ public class Text implements Runnable, Emoji.CountLimiter, CounterTextPart, List
     /*if (!allowNewLine()) {
       return;
     }*/
-    if (start == end) {
+    if (start == end || isSpaceAfterBlock(in, start, end, out, entity)) {
       return -1;
     }
+    // End the previous block before measuring this part against the remaining width.
+    final int quoteFlags = quoteCheckAndMakeNewLines(in, start, end, out, entity);
 
     int futureEnd = -1;
     float futureWidth;
@@ -2168,11 +2170,6 @@ public class Text implements Runnable, Emoji.CountLimiter, CounterTextPart, List
         }
       }
     }
-
-    if (isSpaceAfterBlock(in, start, end, out, entity)) {
-      return -1;
-    }
-    final int quoteFlags = quoteCheckAndMakeNewLines(in, start, end, out, entity);
 
     if (lastPart != null && (!lastPart.isSameEntity(entity) || start < lastPart.getEnd() || findNewLines(in, lastPart.getEnd(), start))) {
       lastPart = null;
@@ -5811,21 +5808,9 @@ public class Text implements Runnable, Emoji.CountLimiter, CounterTextPart, List
       // Text before the block may have wrapped, but the first line of the block doesn't continue it
       isCodeLineWrapped = false;
     }
-    if (quoteChanged) {
-      if (prevPartIsQuote) {
-        final String line = prevPart.getLine();
-        final TextEntity prevEntity = prevPart.getEntity();
-        if (prevEntity != null) {
-          if (prevEntity.end < line.length() && line.charAt(prevEntity.end) != '\n') {
-            newLineOrEllipsis(out, in, start, end, entity);
-          }
-        }
-      }
-      if (prevPart != null && nextPartIsQuote && (!prevPartIsQuote || currentX != 0)) {
-        if (entity.start > 0 && in.charAt(entity.start - 1) != '\n') {
-          newLineOrEllipsis(out, in, start, end, entity);
-        }
-      }
+    if (quoteChanged && currentX != 0 && (prevPartIsQuote || nextPartIsQuote)) {
+      // An explicit newline or wrapping may already have ended the line. Don't add a blank line.
+      newLineOrEllipsis(out, in, start, end, entity);
     }
 
     if (!nextPartIsQuote) {
