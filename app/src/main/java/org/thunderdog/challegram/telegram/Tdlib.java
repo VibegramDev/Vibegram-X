@@ -6085,7 +6085,7 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
     client().send(new TdApi.TerminateSession(session.id), result -> {
       after.runWithData(result.getConstructor() == TdApi.Error.CONSTRUCTOR ? (TdApi.Error) result : null);
       if (result.getConstructor() == TdApi.Ok.CONSTRUCTOR) {
-        this.sessionsInfo = null;
+        invalidateSessions();
         listeners.notifySessionTerminated(session);
       }
     });
@@ -6097,7 +6097,7 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
         after.runWithData(result.getConstructor() == TdApi.Error.CONSTRUCTOR ? (TdApi.Error) result : null);
       }
       if (result.getConstructor() == TdApi.Ok.CONSTRUCTOR) {
-        this.sessionsInfo = null;
+        invalidateSessions();
         listeners.notifyAllSessionsTerminated(currentSession);
       }
     });
@@ -6109,10 +6109,18 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
         after.runWithData(result.getConstructor() == TdApi.Error.CONSTRUCTOR ? (TdApi.Error) result : null);
       }
       if (result.getConstructor() == TdApi.Ok.CONSTRUCTOR) {
-        this.sessionsInfo = null;
+        invalidateSessions();
         listeners.notifyInactiveSessionTtlChanged(ttlDays);
       }
     });
+  }
+
+  /** A list requested before this call is stale: getSessions() asks again instead of caching it. */
+  private void invalidateSessions () {
+    synchronized (dataLock) {
+      sessionsInfo = null;
+      sessionsChangeCount++;
+    }
   }
 
   public void onSessionCanAcceptCallsChanged (long sessionId, boolean canAcceptCalls) {
