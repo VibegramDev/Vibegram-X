@@ -219,11 +219,7 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
   /** Navigation style "dock": washes the chat list out towards the bottom, below the folder chips. */
   /** Tablet layout only: M3 search app bar, the search bar in place of the app bar title. */
   private @Nullable M3SearchBarView searchBarView;
-  /** Tablet layout with chat folders only: the folder tabs take the title place, search is an app bar button. */
-  /**
-   * Every app bar menu filled for this screen. The tablet split layout has its own app bar for the left pane,
-   * so after folding/unfolding the visible menu may be an older one: buttons are updated in all of them.
-   */
+  /** Phone app bar title. */
   private @Nullable M3MainTitleView titleView;
   private CounterChangeListener navigationCounterListener;
 
@@ -533,7 +529,7 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
 
   private M3MainTitleView getTitleView () {
     if (titleView == null) {
-      titleView = new M3MainTitleView(context, tdlib, this, this::showEmojiStatusSelector, getMenuId());
+      titleView = new M3MainTitleView(context, tdlib, this, this::showEmojiStatusSelector, R.id.menu_main_phone);
     }
     return titleView;
   }
@@ -569,7 +565,7 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
       searchBarView = new M3SearchBarView(context, this, () -> {
         // Search bar: surfaceContainerHigh (m3.material.io/components/search); the app bar does not change on scroll.
         return M3.surfaceContainerHigh();
-      }, BuildConfig.PROJECT_NAME, Lang.getString(R.string.Search), getMenuId());
+      }, BuildConfig.PROJECT_NAME, Lang.getString(R.string.Search), R.id.menu_main);
       searchBarView.setOnBarClickListener(v -> openMainSearch());
     }
     return searchBarView;
@@ -935,7 +931,7 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
 
   // Search
 
-  /** Opens the focused search of the chat list (dock search button on phones, search bar on tablets). */
+  /** Opens the focused search of the chat list from the app bar. */
   private void openMainSearch () {
     tdlib.checkDeadlocks(() -> runOnUiThreadOptional(() -> {
       if (isFocused() && !inSearchMode() && navigationController != null && !navigationController.isAnimating() && (headerView == null || !headerView.isAnimating())) {
@@ -1435,8 +1431,7 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
     // Owner: the dock is Chats · Contacts · Settings, the calls are a tab of Contacts (ContactsCallsController).
     navigationBar.setItemVisible(MainNavigationBar.ITEM_CALLS, false);
     navigationBar.setItemVisible(MainNavigationBar.ITEM_CONTACTS, true);
-    // Phone: search is a dock button before settings. Tablet: the search bar in the app bar.
-    navigationBar.setItemVisible(MainNavigationBar.ITEM_SEARCH, !isTablet);
+
     navigationBar.setCompactBar(!isTablet && isDockStyle());
     // Short window with folder chips: the bar at the end, the chips in line with it.
     navigationBar.setCompactBarAtEnd(isDockChipsInline());
@@ -1573,22 +1568,8 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
         openNavigationSection(new SettingsController(context, tdlib));
         break;
       }
-      case MainNavigationBar.ITEM_SEARCH: {
-        if (navigationInOverlay && nav.getStack().getCurrent() != this) {
-          // Phone: back from the section to the chat list, the search opens once it is on the screen.
-          openSearchOnFocus = true;
-          selectOverlayItem(MainNavigationBar.ITEM_CHATS);
-          nav.navigateBack();
-        } else {
-          openMainSearch();
-        }
-        break;
-      }
     }
   }
-
-  /** Search button of the dock pressed over a section. */
-  private boolean openSearchOnFocus;
 
   private void openNavigationSection (ViewController<?> c) {
     NavigationController nav = navigationController != null ? navigationController : overlayNavigation;
@@ -2034,10 +2015,6 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
   public void onFocus () {
     super.onFocus();
     moveNavigationToOverlay(false);
-    if (openSearchOnFocus) {
-      openSearchOnFocus = false;
-      openMainSearch();
-    }
     // FIXME check tdlib.isUnauthorized()
     tdlib.context().changePreferredAccountId(tdlib.id(), TdlibManager.SWITCH_REASON_NAVIGATION);
     if (UI.TEST_MODE == UI.TEST_MODE_USER) {
@@ -2602,15 +2579,23 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
 
   @Override
   protected int getMenuId () {
-    return R.id.menu_main;
+    // HeaderView reuses menus by ID, including when switching between the two pane layouts.
+    return isTabletNavigationBar() ? R.id.menu_main : R.id.menu_main_phone;
   }
-
-
 
   @Override
   public void fillMenuItems (int id, HeaderView header, LinearLayout menu) {
-    if (id == R.id.menu_main) {
+    if (id == R.id.menu_main || id == R.id.menu_main_phone) {
       header.addLockButton(menu);
+      if (id == R.id.menu_main_phone) {
+        View searchButton = header.addSearchButton(menu, this);
+        searchButton.setContentDescription(Lang.getString(R.string.Search));
+        M3Tooltip.bind(searchButton, M3Tooltip.PLACEMENT_BELOW, (anchor, outRect) -> {
+          int size = Math.min(anchor.getHeight(), Screen.dp(48f));
+          int top = (anchor.getHeight() - size) / 2;
+          outRect.set(0, top, anchor.getWidth(), top + size);
+        }, View::getContentDescription);
+      }
       header.addButton(menu, R.id.menu_btn_compose, R.drawable.baseline_create_24, 49f, this, getHeaderIconColorId())
         .setContentDescription(Lang.getString(R.string.NewChat));
     } else if (id == R.id.menu_clear) {
@@ -2627,6 +2612,8 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
   public void onMenuItemPressed (int id, View view) {
     if (id == R.id.menu_btn_compose) {
       showComposeMenu();
+    } else if (id == R.id.menu_btn_search) {
+      openMainSearch();
     } else if (id == R.id.menu_btn_clear) {
       clearSearchInput();
     } else {

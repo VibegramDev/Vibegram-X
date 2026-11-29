@@ -8,6 +8,7 @@
   <item type="id" name="nav_header" />
 
   <item type="id" name="menu_main" />
+  <item type="id" name="menu_main_phone" />
   <item type="id" name="menu_iv" />
   <item type="id" name="menu_help" />
   <item type="id" name="menu_login" />
