@@ -4146,10 +4146,14 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
       ((TdApi.MessageTopicForum) topicId).forumTopicId == forumTopicId;
   }
 
-  private void showPendingMessage (TdApi.UpdatePendingMessage update) {
+  /** Each update of the draft extends its life; the draft that stopped updating disappears. */
+  private void schedulePendingMessageTimeout () {
     UI.removePendingRunnable(pendingMessageTimeout);
     UI.post(pendingMessageTimeout,
       TimeUnit.SECONDS.toMillis(tdlib.options().pendingTextMessagePeriod));
+  }
+
+  private void showPendingMessage (TdApi.UpdatePendingMessage update) {
     int index = pendingMessage != null ? adapter.indexOfMessageContainer(PENDING_MESSAGE_ID) : -1;
     if (index != -1 && pendingMessageForumTopicId == update.forumTopicId &&
       pendingMessageDraftId == update.draftId) {
@@ -4159,8 +4163,10 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
       // The message is created anew when its content can't be replaced in place
       pendingMessage = adapter.getMessage(index);
       controller.setPendingMessageCanStop(update.canStop);
+      schedulePendingMessageTimeout();
       return;
     }
+    // Removes the previous draft together with its timer
     removePendingMessage();
     TdApi.Message message = new TdApi.Message();
     message.chatId = update.chatId;
@@ -4182,6 +4188,7 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
     pendingMessageKeepOnStop = update.keepOnStop;
     controller.setPendingMessageCanStop(update.canStop);
     updateNewMessage(parsedMessage);
+    schedulePendingMessageTimeout();
   }
 
   /** The Stop button: the draft is removed unless the bot asked to keep it. */
