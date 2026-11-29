@@ -69,7 +69,7 @@ public class TdlibAccount implements Comparable<TdlibAccount>, TdlibProvider {
 
   public final int id;
 
-  private int flags;
+  private volatile int flags;
   private long knownUserId;
   private long modificationTime;
   private int order;
@@ -171,7 +171,7 @@ public class TdlibAccount implements Comparable<TdlibAccount>, TdlibProvider {
     return position + SIZE_PER_ENTRY;
   }
 
-  private boolean changeFlag (int flag, boolean enabled) {
+  private synchronized boolean changeFlag (int flag, boolean enabled) {
     return setFlags(BitwiseUtils.setFlag(flags, flag, enabled));
   }
 
@@ -265,16 +265,18 @@ public class TdlibAccount implements Comparable<TdlibAccount>, TdlibProvider {
   // is_debug
 
   boolean setInstanceMode (@Tdlib.Mode int instanceMode) {
-    int flags = BitwiseUtils.setFlag(this.flags, FLAG_DEBUG, instanceMode == Tdlib.Mode.DEBUG);
-    flags = BitwiseUtils.setFlag(flags, FLAG_SERVICE, instanceMode == Tdlib.Mode.SERVICE);
-    if (setFlags(flags)) {
-      Settings.instance().setAllowSpecialTdlibInstanceMode(id, instanceMode);
-      if (hasTdlib(false)) {
-        tdlib.setInstanceMode(instanceMode);
+    synchronized (this) {
+      int flags = BitwiseUtils.setFlag(this.flags, FLAG_DEBUG, instanceMode == Tdlib.Mode.DEBUG);
+      flags = BitwiseUtils.setFlag(flags, FLAG_SERVICE, instanceMode == Tdlib.Mode.SERVICE);
+      if (!setFlags(flags)) {
+        return false;
       }
-      return true;
     }
-    return false;
+    Settings.instance().setAllowSpecialTdlibInstanceMode(id, instanceMode);
+    if (hasTdlib(false)) {
+      tdlib.setInstanceMode(instanceMode);
+    }
+    return true;
   }
 
   public boolean isDebug () {
@@ -309,7 +311,7 @@ public class TdlibAccount implements Comparable<TdlibAccount>, TdlibProvider {
 
   // user_id
 
-  public boolean setKnownUserId (long knownUserId) {
+  boolean setKnownUserId (long knownUserId) {
     if (this.knownUserId != knownUserId) {
       this.knownUserId = knownUserId;
       return true;
@@ -456,7 +458,6 @@ public class TdlibAccount implements Comparable<TdlibAccount>, TdlibProvider {
     if (isUnauthorized) {
       changed = setKnownUserId(0) || changed;
       changed = setOrder(-1) || changed;
-      deleteDisplayInformation();
     } else {
       changed = setKnownUserId(knownUserId) || changed;
       changed = changeFlag(FLAG_NO_PRIVATE_DATA, false) || changed;
@@ -547,7 +548,7 @@ public class TdlibAccount implements Comparable<TdlibAccount>, TdlibProvider {
     return displayInformation = DisplayInformation.fullRestore(Settings.accountInfoPrefix(id), knownUserId); // FIXME replace with singular restore
   }
 
-  private void deleteDisplayInformation () {
+  void deleteDisplayInformation () {
     Settings.instance().removeByPrefix(Settings.accountInfoPrefix(id), null);
     displayInformation = null;
   }
