@@ -65,7 +65,7 @@ public final class TopicIcon implements TdlibEmojiManager.Watcher, Destroyable {
       if (entry != null) {
         setCustomEmoji(entry);
       } else {
-        tdlib.emoji().performPostponedRequests();
+        tdlib.emoji().performPostponedRequestsDelayed();
       }
     }
   }
@@ -143,12 +143,20 @@ public final class TopicIcon implements TdlibEmojiManager.Watcher, Destroyable {
       receiver.clear();
       return;
     }
+    receiver.clearReceivers((type, existing, key) -> type == ComplexReceiver.ReceiverType.PREVIEW ||
+      (imageFile != null ? type == ComplexReceiver.ReceiverType.IMAGE : type == ComplexReceiver.ReceiverType.GIF));
     receiver.getPreviewReceiver(0).requestFile(null, thumbnail);
     if (imageFile != null) {
       receiver.getImageReceiver(0).requestFile(imageFile);
     } else {
       receiver.getGifReceiver(0).requestFile(gifFile);
     }
+  }
+
+  /** True only when the preview or the media itself can be drawn, not just when its metadata arrived. */
+  public boolean hasDrawable (ComplexReceiver receiver) {
+    return !needPlaceholder() && (!receiver.getReceiver(0, gifFile != null).needPlaceholder() ||
+      !receiver.getPreviewReceiver(0).needPlaceholder());
   }
 
   /** Draws the custom emoji requested by {@link #requestFiles}; nothing when {@link #needPlaceholder}. */

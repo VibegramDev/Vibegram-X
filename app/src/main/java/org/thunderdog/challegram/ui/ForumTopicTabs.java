@@ -327,10 +327,7 @@ public class ForumTopicTabs implements ChatTopicTabs, TdlibCache.SupergroupDataC
         emoji = new Text.Builder(TOPIC_ICON_PLACEHOLDER, Screen.dp(100f), Paints.robotoStyleProvider(SIDE_TAB_EMOJI_TEXT_SIZE), TextColorSets.Regular.NORMAL)
           .entities(entities, (text, specificMedia) -> {
             if (sideTabs != null) {
-              sideTabs.invalidate();
-              for (int i = 0; i < sideTabs.getChildCount(); i++) {
-                sideTabs.getChildAt(i).invalidate();
-              }
+              sideTabs.onEmojiMediaChanged(text, specificMedia);
             }
           })
           .singleLine()

@@ -43,6 +43,7 @@ import org.thunderdog.challegram.tool.Screen;
 import org.thunderdog.challegram.util.text.Counter;
 import org.thunderdog.challegram.util.text.Text;
 import org.thunderdog.challegram.util.text.TextColorSets;
+import org.thunderdog.challegram.util.text.TextMedia;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -157,6 +158,18 @@ public class TopicSideTabsView extends RecyclerView {
     }
   }
 
+  public void onEmojiMediaChanged (Text text, @Nullable TextMedia media) {
+    for (int i = 0; i < getChildCount(); i++) {
+      TabView view = (TabView) getChildAt(i);
+      if (view.tab != null && view.tab.emoji == text) {
+        if (!text.invalidateMediaContent(view.receiver, media)) {
+          view.requestEmojiFiles();
+        }
+        view.invalidate();
+      }
+    }
+  }
+
   public void setSelectedId (long id) {
     if (selectedId == id) {
       return;
@@ -227,6 +240,7 @@ public class TopicSideTabsView extends RecyclerView {
     public void onViewAttachedToWindow (@NonNull TabHolder holder) {
       TabView view = (TabView) holder.itemView;
       view.updateSelection();
+      view.requestEmojiFiles();
       view.receiver.attach();
     }
 
@@ -269,17 +283,20 @@ public class TopicSideTabsView extends RecyclerView {
         boolean heightChanged = this.tab == null || tab == null || getHeight(this.tab) != getHeight(tab);
         this.tab = tab;
         setContentDescription(tab != null ? tab.label : null);
-        if (tab != null && tab.emoji != null) {
-          tab.emoji.requestMedia(receiver);
-        } else {
-          receiver.clear();
-        }
+        receiver.clear();
+        requestEmojiFiles();
         if (heightChanged) {
           requestLayout();
         }
       }
       updateSelection();
       invalidate();
+    }
+
+    void requestEmojiFiles () {
+      if (tab != null && tab.emoji != null) {
+        tab.emoji.requestMedia(receiver);
+      }
     }
 
     void updateSelection () {
