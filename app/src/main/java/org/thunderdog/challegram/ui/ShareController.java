@@ -1622,9 +1622,7 @@ public class ShareController extends TelegramViewController<ShareController.Args
           return;
         }
 
-        toggleChecked(v, chat, isChecked ->
-          ((VerticalChatView) v).setIsChecked(isChecked, true)
-        );
+        toggleChecked(v, chat, isChecked -> updateCheckedChatView(v, chat, isChecked));
       }
 
       @Override
@@ -1801,8 +1799,9 @@ public class ShareController extends TelegramViewController<ShareController.Args
 
   private final LongSparseArray<TGFoundChat> selectedChats = new LongSparseArray<>();
   private final LongList selectedChatIds = new LongList(10);
-  // Forum topic selection: chatId -> forumTopicId (0 means General topic)
+  // Forum topic selection: chatId -> forumTopicId (0 means an explicitly requested new bot topic).
   private final LongSparseArray<Long> selectedForumTopics = new LongSparseArray<>();
+  private @Nullable ForumTopicPicker forumTopicPicker;
 
   private boolean isChecked (long chatId) {
     return selectedChats.get(chatId) != null;
@@ -1811,6 +1810,9 @@ public class ShareController extends TelegramViewController<ShareController.Args
   private boolean hasSelectedAnything;
 
   private boolean processSingleTap (TGFoundChat chat) {
+    if (forumTopicPicker != null) {
+      return true;
+    }
     if (!hasSelectedAnything && chat.isSelfChat() && selectedChats.size() == 0) {
       selectedChats.put(chat.getAnyId(), chat);
       selectedChatIds.append(chat.getAnyId());
@@ -1956,11 +1958,17 @@ public class ShareController extends TelegramViewController<ShareController.Args
     return toggleCheckedImpl(view, chat, after, true);
   }
 
+  private void updateCheckedChatView (View view, TGFoundChat chat, boolean checked) {
+    if (view instanceof VerticalChatView && view.getTag() instanceof ListItem && ((ListItem) view.getTag()).getData() == chat) {
+      ((VerticalChatView) view).setIsChecked(checked, true);
+    }
+  }
+
   private final LongSet lockedChatIds = new LongSet();
 
   private boolean toggleCheckedImpl (View view, TGFoundChat chat, @Nullable RunnableBool after, boolean performAsyncChecks) {
     long chatId = chat.getAnyId();
-    if (lockedChatIds.has(chatId)) {
+    if (forumTopicPicker != null || isDestroyed() || isSent || isConfirmingSend || popupLayout.isWindowHidden() || lockedChatIds.has(chatId)) {
       return false;
     }
 
@@ -1995,13 +2003,13 @@ public class ShareController extends TelegramViewController<ShareController.Args
     }
 
     if (result) {
+      if (tdlib.isForumChat(chatId)) {
+        showForumTopicPicker(chat, after);
+        return false;
+      }
       selectedChats.put(chatId, chat);
       selectedChatIds.append(chatId);
       hasSelectedAnything = true;
-      // If this is a forum chat, show topic selection popup
-      if (tdlib.isForum(chatId)) {
-        showForumTopicPicker(chatId);
-      }
     } else {
       selectedChats.remove(chatId);
       selectedChatIds.remove(chatId);
@@ -2047,59 +2055,86 @@ public class ShareController extends TelegramViewController<ShareController.Args
 
   private @Nullable TdApi.MessageTopic getMessageTopicForChat (long chatId) {
     Long topicId = selectedForumTopics.get(chatId);
-    if (topicId != null && topicId != 0) {
-      return new TdApi.MessageTopicForum(topicId.intValue());
-    }
-    // A bot's General topic is hidden: let Tdlib create a topic before sending.
-    if (tdlib.canManageBotForumTopics(chatId)) {
-      return null;
-    }
-    // A regular forum without a selected topic defaults to General.
-    if (tdlib.isForum(chatId)) {
-      return new TdApi.MessageTopicForum(1);
-    }
-    return null;
+    return topicId != null && topicId != 0 ? new TdApi.MessageTopicForum(topicId.intValue()) : null;
   }
 
-  private void showForumTopicPicker (long chatId) {
-    // Load forum topics and show a picker popup
-    tdlib.client().send(new TdApi.GetForumTopics(chatId, "", 0L, false, false, 0, 0, 0, 100), result -> {
-      if (result.getConstructor() == TdApi.ForumTopics.CONSTRUCTOR) {
-        TdApi.ForumTopics topics = (TdApi.ForumTopics) result;
-        runOnUiThreadOptional(() -> {
-          if (!isChecked(chatId)) {
-            // The chat was unselected while its topics were loading
-            return;
-          }
-          if (topics.topics.length == 0) {
-            // No topics (shouldn't happen but handle it)
-            selectedForumTopics.put(chatId, 1L); // Default to General topic
-            return;
-          }
-          // Build options for topic picker
-          String[] titles = new String[topics.topics.length];
-          int[] ids = new int[topics.topics.length];
-          for (int i = 0; i < topics.topics.length; i++) {
-            TdApi.ForumTopic topic = topics.topics[i];
-            titles[i] = topic.info.name;
-            ids[i] = topic.info.forumTopicId;
-          }
-          showOptions(tdlib.chatTitle(chatId), ids, titles, (itemView, id) -> {
-            if (isChecked(chatId)) {
-              selectedForumTopics.put(chatId, (long) id);
-            }
-            return true;
-          });
-        });
-      } else {
-        // Failed to load topics, default to General
-        runOnUiThreadOptional(() -> {
-          if (isChecked(chatId)) {
-            selectedForumTopics.put(chatId, 1L);
-          }
-        });
+  private void showForumTopicPicker (TGFoundChat chat, @Nullable RunnableBool after) {
+    hideSoftwareKeyboard();
+    forumTopicPicker = new ForumTopicPicker(chat, after);
+    forumTopicPicker.show();
+  }
+
+  private void selectForumRecipient (TGFoundChat chat, int topicId, @Nullable RunnableBool after) {
+    final long chatId = chat.getAnyId();
+    if (isChecked(chatId) || !tdlib.isForumChat(chatId) || (topicId == 0 && !tdlib.isBotForum(chatId))) {
+      return;
+    }
+    selectedForumTopics.put(chatId, (long) topicId);
+    selectedChats.put(chatId, chat);
+    selectedChatIds.append(chatId);
+    hasSelectedAnything = true;
+    checkAbilityToSend();
+    updateHeader();
+    if (after != null) {
+      after.runWithBool(true);
+    }
+    int index = adapter.indexOfViewByLongId(chatId);
+    if (index != -1) {
+      adapter.notifyItemChanged(index);
+    }
+  }
+
+  /** A separate popup that follows the share dialog's presentation without closing it. */
+  private final class ForumTopicPicker {
+    private final TGFoundChat chat;
+    private final long chatId;
+    private final @Nullable RunnableBool after;
+    private final PopupLayout popup = new PopupLayout(context());
+    private final ForumTopicsController controller;
+
+    ForumTopicPicker (TGFoundChat chat, @Nullable RunnableBool after) {
+      this.chat = chat;
+      this.chatId = chat.getAnyId();
+      this.after = after;
+      controller = new ForumTopicsController(context(), tdlib);
+      controller.setArguments(new ForumTopicsController.Arguments(chatId, tdlib.chat(chatId)));
+      controller.setRecipientPicker(this::select);
+      popup.init(false);
+      popup.setNeedRootInsets();
+      popup.setAlwaysApplyIme(true);
+      popup.setDismissOtherPopUps(false);
+      popup.setBoundController(controller);
+      popup.addOnDismissPrepare(() -> {
+        if (forumTopicPicker == this) forumTopicPicker = null;
+      });
+    }
+
+    void show () {
+      View view = controller.getValue();
+      if (isDialog) {
+        // The original share popup already dims the activity. Keep one scrim as we switch pages.
+        popup.setHideBackground(true);
+        view.setClickable(true); // Empty space inside the card is not an outside tap.
+        M3DialogFrame dialog = new M3DialogFrame(context(), view, Screen.dp(DIALOG_MAX_HEIGHT));
+        dialog.setTag(controller); // Apply system and keyboard insets to the frame, not inside the card.
+        view = dialog;
       }
-    });
+      popup.showFadingPopupView(view);
+    }
+
+    private void select (int topicId) {
+      if (forumTopicPicker != this || isDestroyed() || isSent || isConfirmingSend || popupLayout.isWindowHidden() ||
+          !tdlib.isForumChat(chatId) || (topicId == 0 && !tdlib.isBotForum(chatId))) {
+        return;
+      }
+      if (topicId != 0) {
+        TdApi.ForumTopic topic = controller.recipientTopic(topicId);
+        if (topic == null || !controller.canPickTopic(topic.info)) return;
+      }
+      if (showErrorMessage(null, chatId, true)) return;
+      popup.hideWindow(true);
+      selectForumRecipient(chat, topicId, after);
+    }
   }
 
   private static final boolean OPEN_KEYBOARD_WITH_AUTOSCROLL = false;
@@ -2165,16 +2200,12 @@ public class ShareController extends TelegramViewController<ShareController.Args
       if (itemId == R.id.chat) {
         if (autoScrollFinished) {
           if (!processSingleTap(chat)) {
-            toggleChecked(v, chat, isChecked ->
-              ((VerticalChatView) v).setIsChecked(isChecked, true)
-            );
+            toggleChecked(v, chat, isChecked -> updateCheckedChatView(v, chat, isChecked));
           }
         }
       } else if (itemId == R.id.search_chat) {
         if (!processSingleTap(chat)) {
-          toggleChecked(v, chat, isChecked ->
-            ((VerticalChatView) v).setIsChecked(isChecked, true)
-          );
+          toggleChecked(v, chat, isChecked -> updateCheckedChatView(v, chat, isChecked));
           closeSearchMode(null);
         }
       }
@@ -3487,7 +3518,7 @@ public class ShareController extends TelegramViewController<ShareController.Args
   }
 
   private void sendMessages (boolean forceGoToChat, boolean isSingleTap, @Nullable TdApi.MessageSendOptions finalSendOptions, boolean reloadProperties) {
-    if (selectedChats.size() == 0 || isSent || isConfirmingSend) {
+    if (selectedChats.size() == 0 || isSent || isConfirmingSend || forumTopicPicker != null) {
       return;
     }
 
@@ -3539,7 +3570,7 @@ public class ShareController extends TelegramViewController<ShareController.Args
       final int chatFunctionsStart = functions.size();
       if (hasComment && !commentAsCaption) {
         TdApi.InputMessageReplyToMessage replyTo = null;
-        if (Config.FORCE_REPLY_WHEN_FORWARDING_WITH_COMMENT && !args.disallowReply && !ChatId.isSecret(chatId) && mode == MODE_MESSAGES && !(needHideAuthor || needRemoveCaptions) && args.messages[0].chatId != chatId) {
+        if (Config.FORCE_REPLY_WHEN_FORWARDING_WITH_COMMENT && !selectedForumTopics.containsKey(chatId) && !args.disallowReply && !ChatId.isSecret(chatId) && mode == MODE_MESSAGES && !(needHideAuthor || needRemoveCaptions) && args.messages[0].chatId != chatId) {
           messageReplyIncluded = true;
 
           long singleSourceChatId = 0, singleSourceMediaGroupId = 0, contentfulMediaMessageId = 0;
@@ -3679,10 +3710,12 @@ public class ShareController extends TelegramViewController<ShareController.Args
     } else if (singleChatId != 0) {
       // Shared with one chat: that chat opens (it used to open only for content shared from other apps).
       ViewController<?> c = context().navigation().getCurrentStackItem();
-      if (!(c instanceof MessagesController && ((MessagesController) c).compareChat(singleChatId, (TdApi.MessageTopic) null))) {
+      TdApi.MessageTopic destinationTopic = getMessageTopicForChat(singleChatId);
+      if (!(c instanceof MessagesController && ((MessagesController) c).compareChat(singleChatId, destinationTopic))) {
         // At the newest messages, where the shared ones arrive, not at the saved scroll position
         TdlibUi.ChatOpenParameters params = new TdlibUi.ChatOpenParameters()
-          .highlightMessage(MessagesManager.HIGHLIGHT_MODE_NONE, null);
+          .highlightMessage(MessagesManager.HIGHLIGHT_MODE_NONE, null)
+          .messageTopic(destinationTopic);
         UI.post(() -> tdlib.ui().openChat(ShareController.this, singleChatId, params), 250);
       }
     } else if (!mayBePaid) {
@@ -3983,6 +4016,9 @@ public class ShareController extends TelegramViewController<ShareController.Args
 
   @Override
   public void destroy () {
+    if (forumTopicPicker != null) {
+      forumTopicPicker.popup.hideWindow(false);
+    }
     super.destroy();
     for (TdlibChatListSlice list : listByChatList.values()) {
       list.performDestroy();
