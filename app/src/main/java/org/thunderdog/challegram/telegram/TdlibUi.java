@@ -8372,6 +8372,11 @@ public class TdlibUi extends Handler {
       PRIVACY_SETTINGS = 2;
   }
   public void openBirthdateEditor (ViewController<?> context, View view, @BirthdateOpenOrigin int origin) {
+    openBirthdateEditor(context, view, origin, birthdate -> showBirthdatePicker(context, birthdate));
+  }
+
+  /** @param editor opens the date editor for the current birthdate (null if not set) */
+  public void openBirthdateEditor (ViewController<?> context, View view, @BirthdateOpenOrigin int origin, RunnableData<TdApi.Birthdate> editor) {
     TdApi.UserFullInfo userFull = tdlib.myUserFull();
     if (userFull == null)
       return;
@@ -8414,7 +8419,7 @@ public class TdlibUi extends Handler {
           .build());
       }
       if (b.itemCount() == 1) {
-        showBirthdatePicker(context, currentBirthdate);
+        editor.runWithData(currentBirthdate);
         return;
       }
       context.showOptions(b.build(), (optionItemView, id) -> {
@@ -8423,7 +8428,7 @@ public class TdlibUi extends Handler {
           c.setArguments(new SettingsPrivacyKeyController.Args(new TdApi.UserPrivacySettingShowBirthdate()));
           context.navigateTo(c);
         } else if (id == R.id.btn_birthdate) {
-          showBirthdatePicker(context, currentBirthdate);
+          editor.runWithData(currentBirthdate);
         } else if (id == R.id.btn_delete) {
           context.tdlib().send(new TdApi.SetBirthdate(null), (ok, setError) -> {
             if (setError != null) {
