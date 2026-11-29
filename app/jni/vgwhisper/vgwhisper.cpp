@@ -416,6 +416,10 @@ extern "C" {
 JNIEXPORT jlong JNICALL Java_org_thunderdog_challegram_stt_WhisperNative_init (JNIEnv * env, jclass, jstring modelPath, jboolean flashAttn) {
   whisper_log_set(onLog, nullptr);
   const char * path = env->GetStringUTFChars(modelPath, nullptr);
+  if (path == nullptr) {
+    clearException(env);
+    return 0;
+  }
   whisper_context_params params = whisper_context_default_params();
   params.use_gpu = false;
   params.flash_attn = flashAttn;
@@ -456,7 +460,16 @@ JNIEXPORT jbyteArray JNICALL Java_org_thunderdog_challegram_stt_WhisperNative_tr
   }
   const jsize sampleCount = env->GetArrayLength(samples);
   jfloat * data = env->GetFloatArrayElements(samples, nullptr);
+  if (data == nullptr) {
+    clearException(env);
+    return nullptr;
+  }
   const char * promptChars = prompt != nullptr ? env->GetStringUTFChars(prompt, nullptr) : nullptr;
+  if (prompt != nullptr && promptChars == nullptr) {
+    clearException(env);
+    env->ReleaseFloatArrayElements(samples, data, JNI_ABORT);
+    return nullptr;
+  }
 
   Session s {};
   s.env = env;

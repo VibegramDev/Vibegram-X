@@ -36,7 +36,6 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -44,7 +43,6 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class SttManager {
@@ -99,7 +97,7 @@ public final class SttManager {
   }
 
   public static final class Transcription {
-    final String key;
+    final String cacheKey;
     public volatile int state;
     public volatile @Nullable String text;
     /** Timed phrases of the finished text (sherpa-onnx engines only), shown inside a playing round video. */
@@ -127,8 +125,8 @@ public final class SttManager {
     final AtomicBoolean notifyPending = new AtomicBoolean();
     final Runnable notifyRunnable;
 
-    Transcription (String key) {
-      this.key = key;
+    Transcription (String key, String cacheKey) {
+      this.cacheKey = cacheKey;
       this.notifyRunnable = () -> {
         notifyPending.set(false);
         SttManager.instance().notifyTranscriptionNow(key);
@@ -192,13 +190,17 @@ public final class SttManager {
   private static final int MAX_TRANSCRIPTIONS = 200;
 
   private final Context context;
-  private final ExecutorService downloadExecutor = Executors.newFixedThreadPool(2);
+  // All models share one filesystem reserve. Check and write one model at a time.
+  private final ExecutorService downloadExecutor = Executors.newSingleThreadExecutor();
   /**
    * One recognition thread. Tasks wait in {@link #recognitionQueue}: dictation goes to its head, so it never waits
    * behind queued messages (only behind the one already running). Files are downloaded before a task is queued.
    */
   private final ExecutorService recognitionExecutor = Executors.newSingleThreadExecutor();
   private final ArrayDeque<Runnable> recognitionQueue = new ArrayDeque<>();
+  // Guarded by recognitionQueue. A trim request waits for all recognition work to finish.
+  private boolean recognitionDraining;
+  private @Nullable String pendingEngineTrim;
 
   // UI thread
   private final Map<String, Float> downloadProgress = new HashMap<>();
@@ -208,10 +210,11 @@ public final class SttManager {
   private final Set<String> restartAfterStop = new HashSet<>();
   private final List<ModelListener> modelListeners = new ArrayList<>();
   private final List<TranscriptionListener> transcriptionListeners = new ArrayList<>();
-  private final LinkedHashMap<String, Transcription> transcriptions = new LinkedHashMap<String, Transcription>(64, .75f, true) {
+  private final Map<String, Transcription> activeTranscriptions = new HashMap<>();
+  private final LinkedHashMap<String, Transcription> transcriptionResults = new LinkedHashMap<String, Transcription>(64, .75f, true) {
     @Override
     protected boolean removeEldestEntry (Map.Entry<String, Transcription> eldest) {
-      return size() > MAX_TRANSCRIPTIONS && eldest.getValue().state != STATE_RUNNING;
+      return size() > MAX_TRANSCRIPTIONS;
     }
   };
 
@@ -225,8 +228,9 @@ public final class SttManager {
   /** The model is unloaded after this much idle time: Parakeet takes over 2 GB of RAM while loaded. */
   private static final long ENGINE_IDLE_UNLOAD_MS = 60_000;
   private @Nullable String engineModelId;
-  private volatile @Nullable String runningKey;
-  private volatile boolean recognitionBusy;
+  private final Object transcriptionLock = new Object();
+  // Guarded by transcriptionLock. Includes the model identity via the Transcription object.
+  private @Nullable Transcription runningTranscription;
   private final Object engineLock = new Object();
 
   private SttManager (Context context) {
@@ -377,7 +381,8 @@ public final class SttManager {
     if (model != null) {
       notifyModel(model);
     }
-    forgetFinishedTranscriptions();
+    // Finished results are discarded so switching back to a model runs it again.
+    transcriptionResults.clear();
     // Transcriptions are kept per model: let visible messages switch to the new model's state.
     notifyTranscription(null);
   }
@@ -437,7 +442,6 @@ public final class SttManager {
   private static final class DownloadTask {
     final SttModel model;
     volatile boolean cancelled;
-    Future<?> future;
 
     DownloadTask (SttModel model) {
       this.model = model;
@@ -457,7 +461,7 @@ public final class SttManager {
     }
     downloadProgress.put(model.id, 0f);
     final DownloadTask task = new DownloadTask(model);
-    task.future = downloadExecutor.submit(() -> {
+    downloadExecutor.execute(() -> {
       boolean ok = false;
       long missingSpace = 0;
       try {
@@ -483,13 +487,16 @@ public final class SttManager {
 
   private void onDownloadFinished (DownloadTask task, boolean success, long missingSpace) {
     final SttModel model = task.model;
-    invalidateFileState(model);
+    // Keep deleting models hidden until the file deletion itself finishes.
+    if (!pendingDeletes.contains(model.id)) {
+      invalidateFileState(model);
+    }
     boolean wasActive = downloads.remove(model.id, task);
     stoppingDownloads.remove(model.id, task);
     if (wasActive) {
       downloadProgress.remove(model.id);
     }
-    if (success && getSelectedModel() == null) {
+    if (success && wasActive && getSelectedModel() == null) {
       setSelectedModel(model);
     }
     if (!success && wasActive && !task.cancelled) {
@@ -518,9 +525,9 @@ public final class SttManager {
       // would stay "stopping" forever. The task checks the flag between buffers and finishes on its own.
       task.cancelled = true;
       stoppingDownloads.put(model.id, task);
+      partialCache.remove(model.id);
     }
     downloadProgress.remove(model.id);
-    partialCache.remove(model.id);
     notifyModel(model);
   }
 
@@ -744,24 +751,42 @@ public final class SttManager {
       } else {
         recognitionQueue.addLast(task);
       }
+      scheduleRecognitionDrain();
     }
-    // one drain per task: each runs whatever is at the head of the queue at that moment
-    recognitionExecutor.execute(this::runNextRecognitionTask);
   }
 
-  private void runNextRecognitionTask () {
-    Runnable task;
-    synchronized (recognitionQueue) {
-      task = recognitionQueue.pollFirst();
+  /** Called under the recognitionQueue lock. */
+  private void scheduleRecognitionDrain () {
+    if (!recognitionDraining) {
+      recognitionDraining = true;
+      recognitionExecutor.execute(this::drainRecognitionQueue);
     }
-    if (task != null) {
-      recognitionBusy = true;
+  }
+
+  private void drainRecognitionQueue () {
+    while (true) {
+      final Runnable task;
+      final String trimReason;
+      synchronized (recognitionQueue) {
+        task = recognitionQueue.pollFirst();
+        trimReason = task == null ? pendingEngineTrim : null;
+        if (task == null && trimReason == null) {
+          recognitionDraining = false;
+          return;
+        }
+        if (trimReason != null) {
+          pendingEngineTrim = null;
+        }
+      }
       try {
-        task.run();
+        if (task != null) {
+          task.run();
+        } else {
+          engineUseCount++;
+          releaseEngine(trimReason);
+        }
       } catch (Throwable t) {
         Log.e("STT: recognition task failed", t);
-      } finally {
-        recognitionBusy = false;
       }
     }
   }
@@ -781,30 +806,17 @@ public final class SttManager {
     return key + "@" + (model != null ? model.id : "none");
   }
 
-  /** The transcription of the message with the selected model, or null when it was never started. Does not create one. */
+  /** The active transcription or cached result for this message and the selected model. Does not create one. */
   public @Nullable Transcription peekTranscription (String key) {
-    return transcriptions.get(fullKey(key, getSelectedModel()));
+    String cacheKey = fullKey(key, getSelectedModel());
+    Transcription active = activeTranscriptions.get(cacheKey);
+    return active != null ? active : transcriptionResults.get(cacheKey);
   }
 
-  /** Results live only in memory, so a message can be recognized again and compared between models. */
-  private Transcription obtainTranscription (String key, @Nullable SttModel model) {
-    String fullKey = fullKey(key, model);
-    Transcription t = transcriptions.get(fullKey);
-    if (t == null) {
-      t = new Transcription(key);
-      transcriptions.put(fullKey, t);
-    }
-    return t;
-  }
-
-  /** On a model or mode switch, finished results are dropped: going back to a model recognizes the message again. */
-  private void forgetFinishedTranscriptions () {
-    Iterator<Transcription> it = transcriptions.values().iterator();
-    while (it.hasNext()) {
-      if (it.next().state != STATE_RUNNING) {
-        it.remove();
-      }
-    }
+  /** UI thread. Only completed tasks enter the bounded, access-ordered result cache. */
+  private void cacheTranscription (Transcription t) {
+    activeTranscriptions.remove(t.cacheKey);
+    transcriptionResults.put(t.cacheKey, t);
   }
 
   /**
@@ -820,18 +832,17 @@ public final class SttManager {
     if (model == null || !isDownloaded(model)) {
       return false;
     }
-    final Transcription t = obtainTranscription(key, model);
-    if (t.state == STATE_RUNNING) {
+    final String cacheKey = fullKey(key, model);
+    if (activeTranscriptions.containsKey(cacheKey)) {
       return true;
     }
+    transcriptionResults.remove(cacheKey);
+    final Transcription t = new Transcription(key, cacheKey);
     t.state = STATE_RUNNING;
-    t.error = null;
-    t.text = null;
-    t.subtitles = null;
     t.expanded = true;
     t.progress = -1f;
-    t.runStartTime = 0;
     final int generation = ++t.generation;
+    activeTranscriptions.put(cacheKey, t);
     notifyTranscription(key);
     if (file.local != null && file.local.isDownloadingCompleted) {
       // TDLib checks that the file is still there and answers right away
@@ -849,7 +860,9 @@ public final class SttManager {
       t.downloadingTdlib = null;
       String path = result != null && result.local != null && result.local.isDownloadingCompleted ? result.local.path : null;
       if (path == null) {
-        fail(t, key, error != null ? error.message : "File is not available");
+        String message = error != null ? error.message : "File is not available";
+        Log.w("STT: transcription failed: %s", message);
+        fail(t, key, message);
         return;
       }
       submitRecognitionTask(false, () -> runTranscription(t, key, generation, model, path, maxSeconds, onDone));
@@ -859,12 +872,12 @@ public final class SttManager {
 
   /** UI thread. */
   private void fail (Transcription t, String key, @Nullable String error) {
-    Log.w("STT: transcription failed: %s", error);
     t.text = null;
     t.subtitles = null;
     t.state = STATE_FAILED;
     t.error = error;
     t.preparing = false;
+    cacheTranscription(t);
     notifyTranscriptionNow(key);
   }
 
@@ -878,7 +891,6 @@ public final class SttManager {
     t.preparing = true;
     t.lastProgressTime = t.runStartTime = SystemClock.uptimeMillis();
     t.runStartProgress = 0f;
-    runningKey = key;
     notifyTranscription(key);
     try {
       long startTime = SystemClock.uptimeMillis();
@@ -888,9 +900,12 @@ public final class SttManager {
         throw new IOException("Cancelled");
       }
       SttEngine engine = obtainEngine(model);
-      engine.resetCancel();
-      if (t.generation != generation) {
-        throw new IOException("Cancelled");
+      synchronized (transcriptionLock) {
+        if (t.generation != generation) {
+          throw new IOException("Cancelled");
+        }
+        engine.resetCancel();
+        runningTranscription = t;
       }
       // decoding and model loading are done: measure the speed of recognition only
       t.lastProgressTime = t.runStartTime = SystemClock.uptimeMillis();
@@ -934,30 +949,40 @@ public final class SttManager {
         // cancelled while the engine was finishing its last chunk
         throw new IOException("Cancelled");
       }
-      t.subtitles = engine.takeSubtitles();
-      t.text = text;
-      t.state = STATE_DONE;
-      if (onDone != null && !text.isEmpty()) {
-        UI.post(onDone);
-      }
+      SttSubtitles subtitles = engine.takeSubtitles();
+      // Commit the result on the same thread as Cancel, including the message-read callback.
+      UI.post(() -> {
+        if (t.generation != generation) {
+          return;
+        }
+        t.subtitles = subtitles;
+        t.text = text;
+        t.preparing = false;
+        t.state = STATE_DONE;
+        cacheTranscription(t);
+        if (onDone != null && !text.isEmpty()) {
+          onDone.run();
+        }
+        notifyTranscriptionNow(key);
+      });
     } catch (Throwable e) {
       if (t.generation != generation) {
         // the UI was already reset by cancelTranscription()
         Log.i("STT: transcription cancelled");
       } else {
         Log.w("STT: transcription failed", e);
-        t.text = null;
-        t.subtitles = null;
-        t.state = STATE_FAILED;
-        t.error = e.getMessage();
+        UI.post(() -> {
+          if (t.generation == generation) {
+            fail(t, key, e.getMessage());
+          }
+        });
       }
+    } finally {
+      synchronized (transcriptionLock) {
+        runningTranscription = null;
+      }
+      scheduleEngineUnload();
     }
-    runningKey = null;
-    if (t.generation == generation) {
-      t.preparing = false;
-      notifyTranscription(key);
-    }
-    scheduleEngineUnload();
   }
 
   // Dictation
@@ -1041,21 +1066,14 @@ public final class SttManager {
     }), ENGINE_IDLE_UNLOAD_MS);
   }
 
-  /** The app went to the background or the system is low on memory: free the model unless it is in use. */
+  /** The app went to the background or the system is low on memory: free the model when the queue is idle. */
   private void unloadEngineIfIdle (String reason) {
-    if (engine == null || recognitionBusy) {
-      return;
+    synchronized (recognitionQueue) {
+      if (engine != null || recognitionDraining) {
+        pendingEngineTrim = reason;
+        scheduleRecognitionDrain();
+      }
     }
-    submitRecognitionTask(false, () -> {
-      boolean queueEmpty;
-      synchronized (recognitionQueue) {
-        queueEmpty = recognitionQueue.isEmpty();
-      }
-      if (queueEmpty) {
-        engineUseCount++;
-        releaseEngine(reason);
-      }
-    });
   }
 
   /** Recognition thread. */
@@ -1099,11 +1117,13 @@ public final class SttManager {
       t.downloadingFileId = 0;
       t.downloadingTdlib = null;
     }
-    if (key.equals(runningKey)) {
-      // engine.cancel() is safe against a concurrent release(): WhisperCpp guards its context with a lock
-      SttEngine engine = this.engine;
-      if (engine != null) {
-        engine.cancel();
+    synchronized (transcriptionLock) {
+      if (runningTranscription == t) {
+        // The recognition thread cannot move on to another use of the engine until it clears the owner.
+        SttEngine engine = this.engine;
+        if (engine != null) {
+          engine.cancel();
+        }
       }
     }
     // Reset right away, whether the run is queued, preparing or recognizing: the engine stops on its own time.
@@ -1113,6 +1133,7 @@ public final class SttManager {
     t.subtitles = null;
     t.preparing = false;
     t.progress = -1f;
+    activeTranscriptions.remove(t.cacheKey);
     notifyTranscription(key);
   }
 

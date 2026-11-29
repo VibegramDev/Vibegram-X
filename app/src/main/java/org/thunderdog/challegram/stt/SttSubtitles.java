@@ -115,10 +115,11 @@ public final class SttSubtitles {
         }
         word = new StringBuilder(piece);
         wordStart = start;
+        wordEnd = end;
       } else {
         word.append(piece);
+        wordEnd = Math.max(wordEnd, end);
       }
-      wordEnd = Math.max(wordEnd, end);
     }
     if (word != null && word.length() > 0) {
       out.add(new Word(wordStart, wordEnd, word.toString()));
