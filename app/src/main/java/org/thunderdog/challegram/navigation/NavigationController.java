@@ -1088,7 +1088,7 @@ public class NavigationController implements Future<View>, ThemeChangeListener, 
 
   private boolean navigateTo (ViewController<?> controller, boolean allowTabletDetailReplacement) {
     if (allowTabletDetailReplacement && !isAnimating && controller != null && isTabletSplit() && tabletLayout.getSection() != null
-      && getStackSize() > 2 && tabletLayout.isLastTouchInMaster() && !isCurrentControllerAnimating()) {
+      && getStackSize() > 2 && !isCurrentControllerAnimating() && tabletLayout.consumeLastTouchInMaster()) {
       // Tablet split: a screen opened from the dock section in the left pane replaces the right pane.
       setControllerAnimated(controller, true, true);
       return true;

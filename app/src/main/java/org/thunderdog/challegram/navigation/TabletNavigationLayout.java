@@ -47,7 +47,10 @@ final class TabletNavigationLayout extends FrameLayoutFix {
    */
   private @Nullable ViewController<?> section;
   private @Nullable HeaderView sectionHeader;
-  /** Whether the last touch started in the left pane: screens opened from a section replace the right pane. */
+  /**
+   * Whether the last touch started in the left pane: the first screen opened after it from a section replaces the right
+   * pane. One-shot, so a later keyboard or accessibility action on the right pane isn't attributed to an old touch.
+   */
   private boolean lastTouchInMaster;
 
   TabletNavigationLayout (Context context, NavigationController navigation, View detail) {
@@ -87,8 +90,16 @@ final class TabletNavigationLayout extends FrameLayoutFix {
     return sectionHeader;
   }
 
-  boolean isLastTouchInMaster () {
-    return lastTouchInMaster;
+  boolean consumeLastTouchInMaster () {
+    boolean inMaster = lastTouchInMaster;
+    lastTouchInMaster = false;
+    return inMaster;
+  }
+
+  @Override
+  public boolean dispatchKeyEvent (android.view.KeyEvent event) {
+    lastTouchInMaster = false;
+    return super.dispatchKeyEvent(event);
   }
 
   @Override
@@ -505,6 +516,8 @@ final class TabletNavigationLayout extends FrameLayoutFix {
     }
     cancelDetailAnimation();
     cancelPaneAnimation();
+    // The snapshot is reusable only while the master pane exists. A pending frame may still reference it.
+    paneGhostBuffer = null;
     clearSection();
     leaveTransformModes(masterHeader, main);
     master.removeView(main.getValue());
