@@ -12012,17 +12012,10 @@ public class MessagesController extends ViewController<MessagesController.Argume
     sendMusic(view, musicFiles, needGroupMedia, allowReply, getComposerCaption(true), initialSendOptions, composerText, callback);
   }
 
-  /** Composer text shown in the caption field of the media picker; null when there is none or it has formatting. */
+  /** The text and entities shown in the caption field of the media picker. */
   @Nullable
-  public String getComposerTextForCaption () {
-    if (inputView == null || isEditingMessage() || inputView.isEmpty() || previewMode != PREVIEW_MODE_NONE) {
-      return null;
-    }
-    TdApi.FormattedText text = inputView.getOutputText(false);
-    if (Td.isEmpty(text) || (text.entities != null && text.entities.length > 0)) {
-      return null;
-    }
-    return text.text;
+  public TdApi.FormattedText getComposerTextForCaption () {
+    return getComposerCaption(false);
   }
 
   /**
@@ -12684,11 +12677,11 @@ public class MessagesController extends ViewController<MessagesController.Argume
     return sendPhotosAndVideosCompressed(files, needGroupMedia, modifiedSendOptions, disableMarkdown, asFiles, showCaptionAboveMedia, hasSpoiler, fallbackPaths, null, null, null);
   }
 
-  public void sendPickedPhotosAndVideos (ImageGalleryFile[] files, boolean needGroupMedia, TdApi.MessageSendOptions options, boolean disableMarkdown, boolean asFiles, boolean showCaptionAboveMedia, boolean hasSpoiler, @Nullable TdApi.FormattedText pickerCaption, @Nullable String pickerComposerText, AttachmentSendCallback callback) {
+  public void sendPickedPhotosAndVideos (ImageGalleryFile[] files, boolean needGroupMedia, TdApi.MessageSendOptions options, boolean disableMarkdown, boolean asFiles, boolean showCaptionAboveMedia, boolean hasSpoiler, @Nullable TdApi.FormattedText pickerCaption, @Nullable TdApi.FormattedText pickerComposerText, AttachmentSendCallback callback) {
     sendPhotosAndVideosCompressed(files, needGroupMedia, options, disableMarkdown, asFiles, showCaptionAboveMedia, hasSpoiler, Collections.emptyList(), pickerCaption, pickerComposerText, callback);
   }
 
-  private boolean sendPhotosAndVideosCompressed (final ImageGalleryFile[] files, final boolean needGroupMedia, final TdApi.MessageSendOptions modifiedSendOptions, boolean disableMarkdown, boolean asFiles, boolean showCaptionAboveMedia, boolean hasSpoiler, List<String> fallbackPaths, @Nullable TdApi.FormattedText pickerCaption, @Nullable String pickerComposerText, @Nullable AttachmentSendCallback callback) {
+  private boolean sendPhotosAndVideosCompressed (final ImageGalleryFile[] files, final boolean needGroupMedia, final TdApi.MessageSendOptions modifiedSendOptions, boolean disableMarkdown, boolean asFiles, boolean showCaptionAboveMedia, boolean hasSpoiler, List<String> fallbackPaths, @Nullable TdApi.FormattedText pickerCaption, @Nullable TdApi.FormattedText pickerComposerText, @Nullable AttachmentSendCallback callback) {
     if (files == null || files.length == 0) {
       abortAttachmentSend(callback);
       return false;
@@ -12702,7 +12695,7 @@ public class MessagesController extends ViewController<MessagesController.Argume
     }
     // An erased picker caption must not fall back to the draft that populated the picker.
     final boolean useComposerCaption = pickerComposerText == null && !hasCaption;
-    final boolean consumePickerDraft = pickerComposerText != null && pickerComposerText.equals(getComposerTextForCaption());
+    final boolean consumePickerDraft = pickerComposerText != null && Td.equalsTo(pickerComposerText, getComposerTextForCaption());
     final TdApi.FormattedText composerText = consumePickerDraft || useComposerCaption ? getComposerCaption(false) : null;
     final TdApi.FormattedText composerCaption = useComposerCaption ? getComposerCaption(!disableMarkdown) : null;
     final TdApi.FormattedText captionOverride = pickerCaption != null ?

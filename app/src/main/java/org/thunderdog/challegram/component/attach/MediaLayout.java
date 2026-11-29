@@ -20,11 +20,11 @@ import android.animation.ValueAnimator;
 import android.content.Intent;
 import android.graphics.Rect;
 import android.os.Build;
-import android.text.InputFilter;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -44,9 +44,12 @@ import org.drinkless.tdlib.TdApi;
 import org.thunderdog.challegram.BaseActivity;
 import org.thunderdog.challegram.R;
 import org.thunderdog.challegram.U;
+import org.thunderdog.challegram.component.chat.InputView;
 import org.thunderdog.challegram.config.Config;
 import org.thunderdog.challegram.core.Lang;
 import org.thunderdog.challegram.data.InlineResult;
+import org.thunderdog.challegram.data.TD;
+import org.thunderdog.challegram.component.sticker.TGStickerObj;
 import org.thunderdog.challegram.data.TGUser;
 import org.thunderdog.challegram.loader.ImageFile;
 import org.thunderdog.challegram.loader.ImageGalleryFile;
@@ -83,7 +86,7 @@ import org.thunderdog.challegram.ui.SetSenderController;
 import org.thunderdog.challegram.unsorted.Settings;
 import org.thunderdog.challegram.util.HapticMenuHelper;
 import org.thunderdog.challegram.util.Permissions;
-import org.thunderdog.challegram.widget.EmojiEditText;
+import org.thunderdog.challegram.widget.EmojiLayout;
 import org.thunderdog.challegram.widget.MainNavigationBar;
 import org.thunderdog.challegram.widget.NoScrollTextView;
 import org.thunderdog.challegram.widget.PopupLayout;
@@ -108,7 +111,7 @@ import tgx.td.Td;
 import tgx.td.TdConstants;
 
 public class MediaLayout extends FrameLayoutFix implements
-  MediaBottomBar.Callback, BaseActivity.PopupAnimatorOverride,
+  MediaBottomBar.Callback, BaseActivity.PopupAnimatorOverride, EmojiLayout.Listener,
   View.OnClickListener, BaseActivity.ActivityListener, ActivityResultHandler, /*ActivityResultCancelHandler,*/ BackListener,
   PopupLayout.AnimatedPopupProvider, PopupLayout.DismissListener, FactorAnimator.Target, ThemeChangeListener, Lang.Listener, Destroyable, PopupLayout.TouchDownInterceptor, RootFrameLayout.MarginModifier {
 
@@ -164,6 +167,7 @@ public class MediaLayout extends FrameLayoutFix implements
         bottomBar.setBottomInset(extraBottomInsetWithoutIme);
       }
       if (captionView != null) {
+        measureCaptionEmojiPanel();
         updateBarPosition();
       }
       for (MediaBottomBaseController<?> controller : controllers) {
@@ -423,6 +427,12 @@ public class MediaLayout extends FrameLayoutFix implements
 
   @Override
   public boolean onBackPressed (boolean fromTop, boolean commit) {
+    if (captionEmojiShown) {
+      if (commit) {
+        closeCaptionEmojiPanel(false);
+      }
+      return true;
+    }
     MediaBottomBaseController<?> c = getCurrentController();
     if (c.isAnimating()) {
       return true;
@@ -1153,8 +1163,17 @@ public class MediaLayout extends FrameLayoutFix implements
 
   @Override
   public void performDestroy () {
+    if (isDestroyed) {
+      return;
+    }
     setContentVisible(true);
     isDestroyed = true;
+    if (captionView != null) {
+      captionView.performDestroy();
+    }
+    if (captionEmojiPanel != null) {
+      captionEmojiPanel.destroy();
+    }
     onCurrentColorChanged();
     for (ViewController<?> controller : controllers) {
       if (controller != null) {
@@ -1792,8 +1811,11 @@ public class MediaLayout extends FrameLayoutFix implements
    * field is focused, the pill goes up above the keyboard. Other tabs keep the selection row in the bottom bar.
    */
   private FrameLayoutFix captionPill;
-  private EmojiEditText captionView;
-  private @Nullable String captionComposerText;
+  private InputView captionView;
+  private @Nullable TdApi.FormattedText captionComposerText;
+  private ImageView captionEmojiButton;
+  private @Nullable EmojiLayout captionEmojiPanel;
+  private boolean captionEmojiShown;
   private final M3.RoleShape captionBackground = new M3.RoleShape(M3.SURFACE_CONTAINER_HIGH);
   private FrameLayoutFix selectionHeader;
   private final M3.RoleShape selectionHeaderBackground = new M3.RoleShape(M3.SURFACE_CONTAINER_LOW);
@@ -1833,29 +1855,51 @@ public class MediaLayout extends FrameLayoutFix implements
       }
     });
 
-    captionView = new EmojiEditText(getContext());
+    captionView = new InputView(getContext(), tdlib(), parent);
+    captionView.setId(R.id.input);
     captionView.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 16f);
     captionView.setTypeface(Fonts.getRobotoRegular());
     captionView.setHint(Lang.getString(R.string.AddCaption));
     captionView.setGravity(Gravity.CENTER_VERTICAL | (Lang.rtl() ? Gravity.RIGHT : Gravity.LEFT));
     captionView.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
     captionView.setMaxLines(5);
-    captionView.setFilters(new InputFilter[] {new InputFilter.LengthFilter(tdlib().maxCaptionLength())});
+    captionView.setMaxCodePointCount(tdlib().maxCaptionLength());
+    captionView.setNoPersonalizedLearning(Settings.instance().needsIncognitoMode(tdlib().chat(getTargetChatId())));
     captionView.setMinHeight(MainNavigationBar.getBarHeight());
     captionView.setBackground(null);
-    // Text from the pill edge as in the chat composer; the send button takes the end of the pill.
-    int sendWidth = MainNavigationBar.getBarHeight();
-    int padding = Screen.dp(20f), verticalPadding = Screen.dp(14f);
-    captionView.setPadding(Lang.rtl() ? sendWidth : padding, verticalPadding, Lang.rtl() ? padding : sendWidth, verticalPadding);
+    int buttonSize = MainNavigationBar.getBarHeight();
+    int verticalPadding = Screen.dp(14f);
+    captionView.setPadding(buttonSize, verticalPadding, buttonSize, verticalPadding);
     captionView.setLayoutParams(FrameLayoutFix.newParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     captionView.setOnFocusChangeListener((v, hasFocus) -> updateBarPosition());
-    String composerText = target.getComposerTextForCaption();
-    if (composerText != null) {
-      // Text typed in the chat before opening the picker becomes the caption (as before), now visible and editable.
-      captionView.setText(composerText);
-      captionComposerText = composerText;
+    captionView.setOnTouchListener((v, event) -> {
+      if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+        closeCaptionEmojiPanel(false);
+      }
+      return false;
+    });
+    captionComposerText = target.getComposerTextForCaption();
+    if (captionComposerText != null) {
+      captionView.setInput(TD.toCharSequence(captionComposerText), false, false);
+      captionView.setSelection(captionView.length());
     }
     captionPill.addView(captionView);
+
+    captionEmojiButton = new ImageView(getContext());
+    captionEmojiButton.setId(R.id.btn_caption_emoji);
+    captionEmojiButton.setScaleType(ImageView.ScaleType.CENTER);
+    RippleSupport.setTransparentSelector(captionEmojiButton);
+    captionEmojiButton.setLayoutParams(FrameLayoutFix.newParams(buttonSize, buttonSize,
+      Gravity.BOTTOM | (Lang.rtl() ? Gravity.RIGHT : Gravity.LEFT)));
+    captionEmojiButton.setOnClickListener(v -> {
+      if (captionEmojiShown) {
+        closeCaptionEmojiPanel(true);
+      } else {
+        openCaptionEmojiPanel();
+      }
+    });
+    updateCaptionEmojiButton();
+    captionPill.addView(captionEmojiButton);
     captionPill.setVisibility(View.GONE);
     addView(captionPill);
 
@@ -1876,6 +1920,13 @@ public class MediaLayout extends FrameLayoutFix implements
       return;
     }
     selectionOnTop = onTop;
+    if (!onTop) {
+      closeCaptionEmojiPanel(false);
+      if (captionView.hasFocus()) {
+        Keyboard.hide(captionView);
+        captionView.clearFocus();
+      }
+    }
     ViewGroup rowParent = onTop ? selectionHeader : bottomBar;
     for (View view : new View[] {counterView, counterHintView, hotMediaView, groupMediaView, closeButton}) {
       Views.removeFromParent(view);
@@ -1904,17 +1955,120 @@ public class MediaLayout extends FrameLayoutFix implements
     if (captionView != null) {
       captionView.setTextColor(M3.onSurface());
       captionView.setHintTextColor(M3.onSurfaceVariant());
+      captionEmojiButton.setColorFilter(M3.onSurfaceVariant());
       captionBackground.invalidateSelf();
       selectionHeaderBackground.invalidateSelf();
     }
   }
 
-  /** Keyboard opened for the caption: how much the pill goes up to stay above it. */
+  private void updateCaptionEmojiButton () {
+    captionEmojiButton.setImageResource(captionEmojiShown ? R.drawable.baseline_keyboard_24 : R.drawable.baseline_emoticon_outline_24);
+    captionEmojiButton.setContentDescription(Lang.getString(captionEmojiShown ? R.string.vg_CaptionKeyboard : R.string.EmojiHeader));
+  }
+
+  private int captionEmojiHeight () {
+    // Keep the editor and selection row available even in a short window.
+    final int maxHeight = getHeight() > 0 ? getHeight() / 2 : Keyboard.getSize();
+    return Math.min(Keyboard.getSize(), maxHeight);
+  }
+
+  private void measureCaptionEmojiPanel () {
+    if (captionEmojiPanel != null) {
+      int height = captionEmojiHeight() + extraBottomInsetWithoutIme;
+      if (captionEmojiPanel.getLayoutParams().height != height) {
+        captionEmojiPanel.getLayoutParams().height = height;
+        captionEmojiPanel.requestLayout();
+      }
+      captionEmojiPanel.setExtraBottomInset(extraBottomInsetWithoutIme, extraBottomInsetWithoutIme);
+    }
+  }
+
+  private void openCaptionEmojiPanel () {
+    if (!selectionOnTop || !isCounterVisible) {
+      return;
+    }
+    if (captionEmojiPanel == null) {
+      captionEmojiPanel = new EmojiLayout(getContext());
+      captionEmojiPanel.initWithMediasEnabled(parent, false, this, parent, false);
+      captionEmojiPanel.setNoInlineSearch();
+      captionEmojiPanel.setAllowPremiumFeatures(tdlib().isSelfChat(getTargetChatId()));
+      captionEmojiPanel.setLayoutParams(FrameLayoutFix.newParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, Gravity.BOTTOM));
+      addView(captionEmojiPanel, indexOfChild(captionPill));
+    }
+    captionView.requestFocus();
+    Keyboard.hide(captionView);
+    captionEmojiShown = true;
+    measureCaptionEmojiPanel();
+    captionEmojiPanel.setVisibility(View.VISIBLE);
+    captionEmojiPanel.onTextChanged(captionView.getText());
+    updateCaptionEmojiButton();
+    updateCaptionPosition();
+    currentController.updateExtraSpacingDecoration();
+  }
+
+  private void closeCaptionEmojiPanel (boolean showKeyboard) {
+    if (!captionEmojiShown) {
+      return;
+    }
+    captionEmojiShown = false;
+    captionEmojiPanel.setVisibility(View.GONE);
+    updateCaptionEmojiButton();
+    updateCaptionPosition();
+    currentController.updateExtraSpacingDecoration();
+    if (showKeyboard) {
+      Keyboard.show(captionView);
+    }
+  }
+
+  @Override
+  public long getOutputChatId () {
+    return getTargetChatId();
+  }
+
+  @Override
+  public boolean isEmojiInputEmpty () {
+    return captionView == null || captionView.length() == 0;
+  }
+
+  @Override
+  public void onEnterEmoji (String emoji) {
+    if (captionEmojiShown) {
+      captionView.onEmojiSelected(emoji);
+      captionEmojiPanel.onTextChanged(captionView.getText());
+    }
+  }
+
+  @Override
+  public void onEnterCustomEmoji (TGStickerObj sticker) {
+    if (captionEmojiShown) {
+      captionView.onCustomEmojiSelected(sticker);
+      captionEmojiPanel.onTextChanged(captionView.getText());
+    }
+  }
+
+  @Override
+  public void onDeleteEmoji () {
+    if (captionEmojiShown && !isEmojiInputEmpty()) {
+      captionView.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL));
+      captionEmojiPanel.onTextChanged(captionView.getText());
+    }
+  }
+
+  @Override
+  protected void onSizeChanged (int w, int h, int oldw, int oldh) {
+    super.onSizeChanged(w, h, oldw, oldh);
+    if (captionEmojiShown) {
+      measureCaptionEmojiPanel();
+      updateCaptionPosition();
+    }
+  }
+
   private int getCaptionKeyboardLift () {
-    if (captionView == null || !captionView.hasFocus() || counterFactor == 0f) {
+    if (captionView == null || counterFactor == 0f) {
       return 0;
     }
-    return Math.max(0, extraBottomInset - extraBottomInsetWithoutIme);
+    int ime = captionView.hasFocus() ? Math.max(0, extraBottomInset - extraBottomInsetWithoutIme) : 0;
+    return captionEmojiShown ? Math.max(ime, captionEmojiHeight()) : ime;
   }
 
   private void updateCaptionPosition () {
@@ -1978,7 +2132,8 @@ public class MediaLayout extends FrameLayoutFix implements
   /** Space the selection takes at the bottom of the grid: the bar, or the caption pill with its margins. */
   public int getSelectionBottomSpace () {
     if (selectionOnTop && captionPill != null) {
-      return Math.max(captionPill.getHeight(), MainNavigationBar.getBarHeight()) + MainNavigationBar.getBarMargin() * 2;
+      return Math.max(captionPill.getHeight(), MainNavigationBar.getBarHeight()) + MainNavigationBar.getBarMargin() * 2 +
+        (captionEmojiShown ? captionEmojiHeight() : 0);
     }
     return MediaBottomBar.getBarHeight();
   }
@@ -2215,9 +2370,12 @@ public class MediaLayout extends FrameLayoutFix implements
 
   private void animateCounterFactor (final float toFactor) {
     isCounterVisible = toFactor == 1f;
-    if (toFactor == 0f && captionView != null && captionView.hasFocus()) {
-      Keyboard.hide(captionView);
-      captionView.clearFocus();
+    if (toFactor == 0f && captionView != null) {
+      closeCaptionEmojiPanel(false);
+      if (captionView.hasFocus()) {
+        Keyboard.hide(captionView);
+        captionView.clearFocus();
+      }
     }
     onCurrentColorChanged();
     if (counterAnimator == null) {
