@@ -3070,8 +3070,9 @@ public class ProfileController extends ViewController<ProfileController.Args> im
     }
     personalChatId = chatId;
     final int requestId = ++personalChatRequestId;
+    // The card of the previous channel goes away at once: a tap on it opens personalChatId
+    setPersonalChat(null, null);
     if (chatId == 0) {
-      setPersonalChat(null, null);
       return;
     }
     tdlib.chat(chatId, chat -> runOnUiThreadOptional(() -> {
