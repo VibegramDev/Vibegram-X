@@ -210,6 +210,7 @@ public class TdlibSettingsManager implements CleanupStartupDelegate {
       callErrorPrefix
     }, editor);
     editor.apply();
+    tdlib.localPins().clear();
 
     _globalTheme = _globalThemeDaylight = _globalThemeNight = null;
     _notificationErrorCount = _callErrorCount = null;
