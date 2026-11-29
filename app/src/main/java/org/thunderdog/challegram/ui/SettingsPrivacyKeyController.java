@@ -484,41 +484,13 @@ public class SettingsPrivacyKeyController extends RecyclerViewController<Setting
     return !hasUnconfirmedPaidPrice() && super.swipeNavigationEnabled();
   }
 
-  private boolean needNobodyOption () {
+  private boolean supportsFullPrivacyRules () {
     Args args = getArgumentsStrict();
-    switch (args.mode) {
-      case Mode.USER_PRIVACY_SETTING: {
-        //noinspection SwitchIntDef
-        switch (args.userPrivacySetting.getConstructor()) {
-          // case TdApi.UserPrivacySettingAllowChatInvites.CONSTRUCTOR:
-          case TdApi.UserPrivacySettingAllowFindingByPhoneNumber.CONSTRUCTOR:
-          // case TdApi.UserPrivacySettingShowProfilePhoto.CONSTRUCTOR:
-            return false;
-        }
-        return true;
-      }
-      case Mode.INCOMING_MESSAGES_PRIVACY:
-        return false;
-    }
-    throw new UnsupportedOperationException();
-  }
-
-  private boolean needExceptions () {
-    Args args = getArgumentsStrict();
-    switch (args.mode) {
-      case Mode.USER_PRIVACY_SETTING: {
-        //noinspection SwitchIntDef
-        switch (args.userPrivacySetting.getConstructor()) {
-          case TdApi.UserPrivacySettingAllowFindingByPhoneNumber.CONSTRUCTOR:
-            return false;
-        }
-        return true;
-      }
-      case Mode.INCOMING_MESSAGES_PRIVACY:
-        // «Remove Fee» exceptions are a part of the paid section (updatePaidSection).
-        return false;
-    }
-    throw new UnsupportedOperationException();
+    return switch (args.mode) {
+      case Mode.USER_PRIVACY_SETTING -> args.userPrivacySetting.getConstructor() != TdApi.UserPrivacySettingAllowFindingByPhoneNumber.CONSTRUCTOR;
+      case Mode.INCOMING_MESSAGES_PRIVACY -> false; // Fee exceptions belong to the paid section.
+      default -> throw new UnsupportedOperationException();
+    };
   }
 
   private boolean loadingLink;
@@ -534,6 +506,7 @@ public class SettingsPrivacyKeyController extends RecyclerViewController<Setting
     TdApi.InternalLinkType internalLinkType = null;
 
     final int rulesType = privacyRules.getMode();
+    final boolean fullRules = supportsFullPrivacyRules();
 
     final Args args = getArgumentsStrict();
 
@@ -672,7 +645,7 @@ public class SettingsPrivacyKeyController extends RecyclerViewController<Setting
       }
     } else {
       items.add(new ListItem(ListItem.TYPE_RADIO_OPTION, R.id.btn_contacts, 0, R.string.MyContacts, null, R.id.btn_privacyRadio, rulesType == PrivacySettings.Mode.CONTACTS));
-      if (needNobodyOption() || rulesType == PrivacySettings.Mode.NOBODY) {
+      if (fullRules || rulesType == PrivacySettings.Mode.NOBODY) {
         items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
         items.add(new ListItem(ListItem.TYPE_RADIO_OPTION, R.id.btn_nobody, 0, R.string.Nobody, null, R.id.btn_privacyRadio, rulesType == PrivacySettings.Mode.NOBODY));
       }
@@ -683,7 +656,7 @@ public class SettingsPrivacyKeyController extends RecyclerViewController<Setting
     if (isPaidMode()) {
       items.addAll(newPaidSectionItems());
     }
-    if (needExceptions()) {
+    if (fullRules) {
       items.add(new ListItem(ListItem.TYPE_HEADER, 0, 0, R.string.AddExceptions));
       items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
 
@@ -695,16 +668,11 @@ public class SettingsPrivacyKeyController extends RecyclerViewController<Setting
         if (needNever) {
           items.add(new ListItem(ListItem.TYPE_SEPARATOR_FULL));
         }
-        @StringRes int stringRes;
-        if (args.mode == Mode.INCOMING_MESSAGES_PRIVACY) {
-          stringRes = R.string.RemoveMessageFee;
-        } else {
-          stringRes = args.userPrivacySetting.getConstructor() == TdApi.UserPrivacySettingShowStatus.CONSTRUCTOR ? R.string.AlwaysShareWith : R.string.AlwaysAllow;
-        }
+        @StringRes int stringRes = args.userPrivacySetting.getConstructor() == TdApi.UserPrivacySettingShowStatus.CONSTRUCTOR ? R.string.AlwaysShareWith : R.string.AlwaysAllow;
         items.add(new ListItem(ListItem.TYPE_VALUED_SETTING_COMPACT, R.id.btn_alwaysAllow, 0, stringRes));
       }
       items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
-      items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, args.mode == Mode.INCOMING_MESSAGES_PRIVACY ? R.string.RemoveMessageFeeHint : R.string.CustomShareSettingsHelp));
+      items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.CustomShareSettingsHelp));
     }
 
     if (needExtraToggle(privacyRules)) {
@@ -767,7 +735,7 @@ public class SettingsPrivacyKeyController extends RecyclerViewController<Setting
 
   private void updateRulesState (PrivacySettings newPrivacySettings) {
     int newRules = newPrivacySettings.getMode();
-    if (!needExceptions()) {
+    if (!supportsFullPrivacyRules()) {
       updateHints();
       return;
     }
