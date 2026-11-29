@@ -55,6 +55,7 @@ import org.thunderdog.challegram.telegram.TdlibNotificationManager;
 import org.thunderdog.challegram.tool.Intents;
 import org.thunderdog.challegram.tool.Screen;
 import org.thunderdog.challegram.unsorted.AppContext;
+import org.thunderdog.challegram.unsorted.Passcode;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -63,7 +64,7 @@ import me.vkryl.core.ArrayUtils;
 import me.vkryl.core.StringUtils;
 import tgx.td.Td;
 
-public class AudioService extends Service implements TGPlayerController.TrackListChangeListener, TGPlayerController.TrackListener, AudioController.ApicListener {
+public class AudioService extends Service implements TGPlayerController.TrackListChangeListener, TGPlayerController.TrackListener, AudioController.ApicListener, Passcode.LockListener {
 
   @Nullable
   @Override
@@ -101,6 +102,7 @@ public class AudioService extends Service implements TGPlayerController.TrackLis
     AppContext.init(getApplicationContext());
 
     this.handler = new EventHandler(this);
+    Passcode.instance().addLockListener(this);
 
     Log.i(Log.TAG_PLAYER, "[service] onCreate");
   }
@@ -109,9 +111,24 @@ public class AudioService extends Service implements TGPlayerController.TrackLis
   public void onDestroy () {
     super.onDestroy();
     isRunning = false;
+    isDestroyed = true;
     Log.i(Log.TAG_PLAYER, "[service] onDestroy");
     U.stopForeground(this, true, TdlibNotificationManager.ID_FOREGROUND_MUSIC);
     TdlibManager.instance().player().removeTrackListChangeListener(this);
+    Passcode.instance().removeLockListener(this);
+  }
+
+  private boolean isDestroyed;
+
+  @Override
+  public void onPasscodeLocked (boolean isLocked) {
+    // The sender in the published notification and session follows the lock state
+    handler.post(() -> {
+      if (!isDestroyed && currentTrack != null && currentTrack.content.getConstructor() != TdApi.MessageAudio.CONSTRUCTOR) {
+        setSessionMetadata();
+        updateNotification();
+      }
+    });
   }
 
   @Override
@@ -140,6 +157,10 @@ public class AudioService extends Service implements TGPlayerController.TrackLis
   private String getTrackTitle () {
     if (currentTrack.content.getConstructor() == TdApi.MessageAudio.CONSTRUCTOR) {
       return TD.getTitle(((TdApi.MessageAudio) currentTrack.content).audio);
+    }
+    if (Passcode.instance().isLocked()) {
+      // The notification and the lock screen player are public: no sender while the app is locked, as in chat notifications
+      return Lang.getString(R.string.AppName);
     }
     String title = currentTdlib.isSelfSender(currentTrack) ? Lang.getString(R.string.FromYou) : currentTdlib.messageAuthor(currentTrack);
     return StringUtils.isEmpty(title) ? Lang.getString(R.string.AttachAudio) : title;
