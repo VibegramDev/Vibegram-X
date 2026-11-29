@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Vibegram X: Telegram Stars, paid messages and payments.
      Texts follow the official Telegram Android app (not in the TGX cloud language pack). -->
-<resources>
+<!-- _few and _many are Russian plural forms read by Lang.getBuiltinStringPluralized(): English values have only _one and _other -->
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="ExtraTranslation">
   <string name="vg_Apply">Применить</string>
   <string name="vg_ApplyChanges">Несохранённые изменения</string>
   <string name="vg_BotBalanceStars">Звёзды</string>

@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Vibegram X: strings missing from the cloud language pack. Lang reads them in the app language
      (values-ru with the Russian pack), not in the system locale. -->
-<resources>
+<!-- _few and _many are Russian plural forms read by Lang.getBuiltinStringPluralized(): English values have only _one and _other -->
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="ExtraTranslation">
   <string name="ChatFoldersPositionSide">Сбоку</string>
   <string name="ChatFoldersPositionBelowSearch">Под поиском</string>
   <string name="TabletFoldersSide">Планшет: папки сбоку</string>

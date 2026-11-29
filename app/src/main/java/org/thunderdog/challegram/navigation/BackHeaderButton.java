@@ -14,6 +14,7 @@
  */
 package org.thunderdog.challegram.navigation;
 
+import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
@@ -189,6 +190,7 @@ public class BackHeaderButton extends HeaderButton implements View.OnClickListen
     }
   }
 
+  @SuppressLint("WrongCall") // called only from onDraw
   private void drawButton (Canvas c) {
     // M3 back button: the arrow in a tonal circle (as in Android settings). Fades in from the menu icon.
     float containerFactor = MathUtils.clamp(factor);

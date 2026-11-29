@@ -6,7 +6,8 @@
      bolds the arguments itself with Lang.getStringBold(...). Strings that keep **literal bold** markers must go
      through Lang.getMarkdownString(context, ...) (Strings.buildMarkdown parses **; args are markdown-escaped):
      vg_BotWebViewStartPermission2, vg_BotWebAppDisclaimerSubtitle, vg_BotWebAppDisclaimerCheck, vg_BotEmojiStatusPermissionRequest, vg_BotWebViewRequestGeolocationPermissionWithHint, vg_BotWebViewRequestMicrophonePermissionWithHint, vg_BotWebViewRequestCameraPermissionWithHint, vg_BotWebViewRequestCameraMicPermissionWithHint, vg_ChromeCrashMessage. -->
-<resources>
+<!-- _few and _many are Russian plural forms read by Lang.getBuiltinStringPluralized(): English values have only _one and _other -->
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="ExtraTranslation">
   <!-- Sheet, header and options menu -->
   <string name="vg_BotWebViewOpenBot">Показать бота</string>
   <string name="vg_BotWebViewReloadPage">Обновить страницу</string>

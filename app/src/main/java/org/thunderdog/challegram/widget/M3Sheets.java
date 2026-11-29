@@ -11,19 +11,17 @@ package org.thunderdog.challegram.widget;
 import android.graphics.Outline;
 import android.os.Build;
 import android.view.View;
-import android.view.ViewOutlineProvider;
-
-import org.thunderdog.challegram.theme.M3;
-import org.thunderdog.challegram.tool.Screen;
 import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
 import android.widget.LinearLayout;
-
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.thunderdog.challegram.navigation.ViewController;
+import org.thunderdog.challegram.theme.M3;
+import org.thunderdog.challegram.tool.Screen;
 import org.thunderdog.challegram.ui.SettingsAdapter;
 import org.thunderdog.challegram.util.text.Text;
 import org.thunderdog.challegram.v.CustomRecyclerView;
