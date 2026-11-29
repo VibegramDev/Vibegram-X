@@ -1499,15 +1499,8 @@ public class TdlibUi extends Handler {
     if (contact == null) {
       return;
     }
-    TdApi.User user = contact.userId != 0 ? tdlib.cache().user(contact.userId) : null;
-    if (user != null && false) {
-      addContact(context, user, contact.phoneNumber);
-    } else {
-      PhoneController controller = new PhoneController(context.context(), context.tdlib());
-      controller.setMode(PhoneController.MODE_ADD_CONTACT);
-      controller.setInitialData(contact.phoneNumber, contact.firstName, contact.lastName);
-      context.navigationController().navigateTo(controller);
-    }
+    PhoneController controller = PhoneController.forNewContact(context.context(), context.tdlib(), contact);
+    context.navigationController().navigateTo(controller);
   }
 
   public void addContact (ViewController<?> context, TdApi.User user ) {
@@ -1525,15 +1518,6 @@ public class TdlibUi extends Handler {
     controller.setUser(user);
     controller.setKnownPhoneNumber(knownPhoneNumber);
     context.navigationController().navigateTo(controller);
-
-    /*if (!TD.hasPhoneNumber(user)) {
-
-    } else {
-      PhoneController controller = new PhoneController(context.context(), context.tdlib());
-      controller.setMode(PhoneController.MODE_ADD_CONTACT);
-      controller.setInitialData(user.id, user.phoneNumber, user.firstName, user.lastName);
-      context.navigationController().navigateTo(controller);
-    }*/
   }
 
   public void addAccount (BaseActivity context, boolean allowConfirm, boolean isDebug) {
@@ -1541,8 +1525,7 @@ public class TdlibUi extends Handler {
     if (accountId == TdlibAccount.NO_ID) {
       return;
     }
-    PhoneController c = new PhoneController(context, TdlibManager.getTdlib(accountId));
-    c.setIsAccountAdd(true);
+    PhoneController c = PhoneController.forAddingAccount(context, TdlibManager.getTdlib(accountId));
     context.navigation().navigateTo(c);
   }
 

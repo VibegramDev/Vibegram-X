@@ -93,14 +93,40 @@ import tgx.td.Td;
 
 public class PhoneController extends EditBaseController<Void> implements SettingsAdapter.TextChangeListener, MaterialEditTextGroup.FocusListener, MaterialEditTextGroup.TextChangeListener, View.OnClickListener, Menu {
 
-  public static final int MODE_LOGIN = 0;
-  public static final int MODE_CHANGE_NUMBER = 1;
-  public static final int MODE_ADD_CONTACT = 2;
+  private enum Mode { LOGIN, ADD_ACCOUNT, CHANGE_NUMBER, ADD_CONTACT }
 
-  public PhoneController (Context context, Tdlib tdlib) {
+  private final Mode mode;
+  private final String initialPhoneNumber, initialFirstName, initialLastName;
+
+  private PhoneController (Context context, Tdlib tdlib, Mode mode, @Nullable TdApi.Contact contact) {
     super(context, tdlib);
-    if (tdlib == null)
+    if (tdlib == null || mode == null) {
       throw new IllegalArgumentException();
+    }
+    this.mode = mode;
+    initialPhoneNumber = contact != null ? contact.phoneNumber : null;
+    initialFirstName = contact != null ? contact.firstName : null;
+    initialLastName = contact != null ? contact.lastName : null;
+  }
+
+  public static PhoneController forLogin (Context context, Tdlib tdlib) {
+    return new PhoneController(context, tdlib, Mode.LOGIN, null);
+  }
+
+  public static PhoneController forAddingAccount (Context context, Tdlib tdlib) {
+    return new PhoneController(context, tdlib, Mode.ADD_ACCOUNT, null);
+  }
+
+  public static PhoneController forChangingNumber (Context context, Tdlib tdlib) {
+    return new PhoneController(context, tdlib, Mode.CHANGE_NUMBER, null);
+  }
+
+  public static PhoneController forNewContact (Context context, Tdlib tdlib, @Nullable TdApi.Contact contact) {
+    return new PhoneController(context, tdlib, Mode.ADD_CONTACT, contact);
+  }
+
+  public static PhoneController forNewContact (Context context, Tdlib tdlib) {
+    return forNewContact(context, tdlib, null);
   }
 
   @Override
@@ -110,26 +136,18 @@ public class PhoneController extends EditBaseController<Void> implements Setting
 
   @Override
   public CharSequence getName () {
-    String result;
-    switch (mode) {
-      case MODE_ADD_CONTACT:
-        result = Lang.getString(R.string.AddContact);
-        break;
-      case MODE_CHANGE_NUMBER:
-        result = Lang.getString(R.string.NewNumber);
-        break;
-      case MODE_LOGIN:
-        result = Lang.getString(isAccountAdd ? R.string.AddAccount : R.string.YourPhone);
-        break;
-      default:
-        throw new IllegalArgumentException("mode == " + mode);
-    }
+    String result = Lang.getString(switch (mode) {
+      case ADD_CONTACT -> R.string.AddContact;
+      case CHANGE_NUMBER -> R.string.NewNumber;
+      case ADD_ACCOUNT -> R.string.AddAccount;
+      case LOGIN -> R.string.YourPhone;
+    });
     return Lang.getDebugString(result, tdlib != null && tdlib.account().isDebug());
   }
 
   @Override
   protected int getMenuId () {
-    return mode == MODE_LOGIN && !isAccountAdd ? R.id.menu_login : 0;
+    return mode == Mode.LOGIN ? R.id.menu_login : 0;
   }
 
   @Override
@@ -179,39 +197,16 @@ public class PhoneController extends EditBaseController<Void> implements Setting
 
   @Override
   protected int getBackButton () {
-    return (mode == MODE_LOGIN && isAccountAdd) || mode == MODE_ADD_CONTACT || mode == MODE_CHANGE_NUMBER || (!Config.REMOVE_INTRO && stackSize() > 0 && stackItemAt(0) instanceof IntroController) ? BackHeaderButton.TYPE_BACK : BackHeaderButton.TYPE_NONE;
+    return mode != Mode.LOGIN || (!Config.REMOVE_INTRO && stackSize() > 0 && stackItemAt(0) instanceof IntroController) ? BackHeaderButton.TYPE_BACK : BackHeaderButton.TYPE_NONE;
   }
-
-  private int mode;
-  private boolean isAccountAdd;
 
   public boolean isAccountAdd () {
-    return isAccountAdd;
-  }
-
-  public void setIsAccountAdd (boolean isAdd) {
-    if (isAdd && mode != MODE_LOGIN) {
-      throw new IllegalStateException();
-    }
-    this.isAccountAdd = isAdd;
+    return mode == Mode.ADD_ACCOUNT;
   }
 
   @Override
   public boolean isUnauthorized () {
-    return mode == MODE_LOGIN;
-  }
-
-  public PhoneController setMode (int mode) {
-    this.mode = mode;
-    return this;
-  }
-
-  private String initialPhoneNumber, initialFirstName, initialLastName;
-
-  public void setInitialData (String phoneNumber, String firstName, String lastName) {
-    this.initialPhoneNumber = phoneNumber;
-    this.initialFirstName = firstName;
-    this.initialLastName = lastName;
+    return mode == Mode.LOGIN || mode == Mode.ADD_ACCOUNT;
   }
 
   private SettingsAdapter adapter;
@@ -224,7 +219,7 @@ public class PhoneController extends EditBaseController<Void> implements Setting
   private boolean oneShotFocusSet;
 
   /*private void initValues () {
-    if (mode != MODE_ADD_CONTACT) {
+    if (mode != Mode.ADD_CONTACT) {
       String[] phoneNumber = TGCountry.instance().getNumber(tdlib);
       if (phoneNumber != null) {
         storedValues.put(R.id.login_code, phoneNumber[0]);
@@ -295,7 +290,7 @@ public class PhoneController extends EditBaseController<Void> implements Setting
     String countryText = storedValues.get(R.id.login_country, "");
     countryView.setText(countryText);
 
-    if (mode != MODE_ADD_CONTACT || StringUtils.isEmpty(initialPhoneNumber)) {
+    if (mode != Mode.ADD_CONTACT || StringUtils.isEmpty(initialPhoneNumber)) {
           setLockFocusView(codeText.isEmpty() ? codeView.getEditText() : numberView.getEditText());
         }
   }*/
@@ -319,7 +314,7 @@ public class PhoneController extends EditBaseController<Void> implements Setting
 
     ((FrameLayoutFix.LayoutParams) recyclerView.getLayoutParams()).topMargin = headerHeight;
 
-    if (mode != MODE_ADD_CONTACT) {
+    if (mode != Mode.ADD_CONTACT) {
       setDoneIcon(R.drawable.baseline_arrow_forward_24);
     }
 
@@ -368,17 +363,13 @@ public class PhoneController extends EditBaseController<Void> implements Setting
 
     this.baseItems = new ArrayList<>(3);
     this.baseItems.add(new ListItem(ListItem.TYPE_CUSTOM_SINGLE));
-    if (mode == MODE_ADD_CONTACT) {
+    if (mode == Mode.ADD_CONTACT) {
       this.baseItems.add(firstNameItem = new ListItem(ListItem.TYPE_EDITTEXT_NO_PADDING_REUSABLE, R.id.edit_first_name, 0, R.string.login_FirstName).setStringValue(initialFirstName));
       this.baseItems.add(lastNameItem = new ListItem(ListItem.TYPE_EDITTEXT_NO_PADDING_REUSABLE, R.id.edit_last_name, 0, R.string.login_LastName).setStringValue(initialLastName));
     }
-    hintItem = new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, mode == MODE_ADD_CONTACT ? 0 : mode == MODE_CHANGE_NUMBER ? R.string.ChangePhoneHelp : R.string.login_SmsHint).setTextColorId(ColorId.textLight);
-    if (mode != MODE_ADD_CONTACT) {
+    hintItem = new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, mode == Mode.ADD_CONTACT ? 0 : mode == Mode.CHANGE_NUMBER ? R.string.ChangePhoneHelp : R.string.login_SmsHint).setTextColorId(ColorId.textLight);
+    if (mode != Mode.ADD_CONTACT) {
       this.baseItems.add(hintItem);
-    }
-
-    if (isAccountAdd) {
-      // this.baseItems.add(new SettingItem(SettingItem.TYPE_CHECKBOX_OPTION_REVERSE, R.id.btn_syncContacts, 0, R.string.SyncContacts, R.id.btn_syncContacts, true));
     }
 
     recyclerView.addOnScrollListener(new RecyclerView.OnScrollListener() {
@@ -395,7 +386,7 @@ public class PhoneController extends EditBaseController<Void> implements Setting
       protected void modifyEditText (ListItem item, ViewGroup parent, MaterialEditTextGroup editText) {
         editText.getEditText().setInputType(InputType.TYPE_TEXT_VARIATION_PERSON_NAME | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
         editText.setDoneListener(item.getId() == R.id.edit_last_name ? ignoredV -> makeRequest() : null);
-        if (!oneShotFocusSet && mode == MODE_ADD_CONTACT && StringUtils.isEmpty(initialPhoneNumber) && item.getId() == R.id.edit_first_name) {
+        if (!oneShotFocusSet && mode == Mode.ADD_CONTACT && StringUtils.isEmpty(initialPhoneNumber) && item.getId() == R.id.edit_first_name) {
           setLockFocusView(editText.getEditText());
           oneShotFocusSet = true;
         }
@@ -543,7 +534,7 @@ public class PhoneController extends EditBaseController<Void> implements Setting
         numberView.getEditText().setId(R.id.login_phone);
         numberView.getEditText().setInputType(InputType.TYPE_CLASS_PHONE);
         numberView.setFocusListener(PhoneController.this);
-        if (mode == MODE_ADD_CONTACT) {
+        if (mode == Mode.ADD_CONTACT) {
           numberView.setNextFocusDownId(R.id.edit_first_name);
         } else {
           numberView.getEditText().setImeOptions(EditorInfo.IME_ACTION_DONE);
@@ -557,7 +548,7 @@ public class PhoneController extends EditBaseController<Void> implements Setting
           numberView.setText(!StringUtils.isEmpty(enteredPhoneNumber) ? enteredPhoneNumber : "");
         }
 
-        if (mode != MODE_ADD_CONTACT || StringUtils.isEmpty(initialPhoneNumber)) {
+        if (mode != Mode.ADD_CONTACT || StringUtils.isEmpty(initialPhoneNumber)) {
           setLockFocusView(StringUtils.isEmpty(selectedCallingCode) ? codeView.getEditText() : numberView.getEditText());
         }
 
@@ -577,11 +568,11 @@ public class PhoneController extends EditBaseController<Void> implements Setting
         numberView.setText(enteredPhoneNumber);
       }
     };
-    adapter.setLockFocusOn(this, mode != MODE_ADD_CONTACT);
-    if (mode == MODE_ADD_CONTACT) {
+    adapter.setLockFocusOn(this, mode != Mode.ADD_CONTACT);
+    if (mode == Mode.ADD_CONTACT) {
       adapter.setTextChangeListener(this);
     }
-    adapter.setItems(baseItems, isAccountAdd);
+    adapter.setItems(baseItems, isAccountAdd());
     recyclerView.setAdapter(adapter);
 
     TGLegacyManager.instance().addEmojiListener(adapter);
@@ -600,7 +591,7 @@ public class PhoneController extends EditBaseController<Void> implements Setting
   }
 
   private @StringRes int getNumberHint () {
-    return mode == MODE_CHANGE_NUMBER ? R.string.NewPhone : R.string.login_PhoneNumber;
+    return mode == Mode.CHANGE_NUMBER ? R.string.NewPhone : R.string.login_PhoneNumber;
   }
 
   @Override
@@ -854,7 +845,7 @@ public class PhoneController extends EditBaseController<Void> implements Setting
   }
 
   private void updateDoneState () {
-    setDoneVisible(hasValidNumber() && !inCountryMode && (mode != MODE_ADD_CONTACT || hasValidFirstName()));
+    setDoneVisible(hasValidNumber() && !inCountryMode && (mode != Mode.ADD_CONTACT || hasValidFirstName()));
   }
 
   private String lastSearchPrefix;
@@ -1079,7 +1070,7 @@ public class PhoneController extends EditBaseController<Void> implements Setting
   }
 
   private void showError (@Nullable CharSequence res) {
-    updateHint(res != null, res != null ? res : mode == MODE_ADD_CONTACT ? null : Lang.getString(mode == MODE_CHANGE_NUMBER ? R.string.ChangePhoneHelp : R.string.login_SmsHint), res != null);
+    updateHint(res != null, res != null ? res : mode == Mode.ADD_CONTACT ? null : Lang.getString(mode == Mode.CHANGE_NUMBER ? R.string.ChangePhoneHelp : R.string.login_SmsHint), res != null);
   }
 
   // Logic stuff
@@ -1094,7 +1085,7 @@ public class PhoneController extends EditBaseController<Void> implements Setting
     countryView.setBlockedText(inProgress ? countryView.getText().toString() : null);
     numberView.setBlockedText(inProgress ? numberView.getText().toString() : null);
     codeView.setBlockedText(inProgress ? codeView.getText().toString() : null);
-    if (mode != MODE_ADD_CONTACT) {
+    if (mode != Mode.ADD_CONTACT) {
       setStackLocked(inProgress);
     }
   }
@@ -1129,7 +1120,7 @@ public class PhoneController extends EditBaseController<Void> implements Setting
     final String phoneNumber = Strings.getNumber(numberView.getText().toString());
     final String tdlibNumber = phoneCode + phoneNumber;
 
-    if (isAccountAdd) {
+    if (isAccountAdd()) {
       int existingAccountId = tdlib.context().hasAccountWithPhoneNumber(tdlibNumber, tdlib.account().isDebug());
       if (existingAccountId != TdlibAccount.NO_ID) {
         tdlib.context().changePreferredAccountId(existingAccountId, TdlibManager.SWITCH_REASON_EXISTING_NUMBER, success -> {
@@ -1139,30 +1130,41 @@ public class PhoneController extends EditBaseController<Void> implements Setting
         });
         return true;
       }
-      /*boolean syncContacts = adapter.getCheckIntResults().get(R.id.btn_syncContacts) == R.id.btn_syncContacts;
-      tdlib.contacts().forceEnable(syncContacts);*/
+      final String phone = "+" + tdlibNumber;
+      if (loginConfirmation == null || !loginConfirmation.isShowing()) {
+        loginConfirmation = openAlert(R.string.AddAccount, Strings.formatPhone(phone),
+          Lang.getString(R.string.vg_RequestLoginCode), (dialog, which) -> {
+            if (!isDestroyed() && isFocused() && !context.isPasscodeShowing() && !isInProgress() &&
+              !inCountryMode && phone.equals(getPhoneNumber())) {
+              submitPhoneNumber(phoneCode, phoneNumber);
+            }
+          }, 0);
+      }
+      return true;
     }
 
+    submitPhoneNumber(phoneCode, phoneNumber);
+    return true;
+  }
+
+  private AlertPopup loginConfirmation;
+
+  private TdApi.Function<?> createPhoneRequest (String phone) {
+    return switch (mode) {
+      case ADD_CONTACT -> new TdApi.ImportContacts(new TdApi.ImportedContact[] {new TdApi.ImportedContact(phone, getFirstName(), getLastName(), null)});
+      case CHANGE_NUMBER -> new TdApi.SendPhoneNumberCode(phone, tdlib.phoneNumberAuthenticationSettings(context), new TdApi.PhoneNumberCodeTypeChange());
+      case LOGIN, ADD_ACCOUNT -> new TdApi.SetAuthenticationPhoneNumber(phone, tdlib.phoneNumberAuthenticationSettings(context));
+    };
+  }
+
+  private void submitPhoneNumber (String phoneCode, String phoneNumber) {
     showError(null);
     setInProgress(true);
 
-    final String phone = "+" + tdlibNumber;
-
-    TdApi.Function<?> function;
-
-    switch (mode) {
-      case MODE_ADD_CONTACT:
-        function = new TdApi.ImportContacts(new TdApi.ImportedContact[] {new TdApi.ImportedContact(phone, getFirstName(), getLastName(), null)});
-        break;
-      case MODE_CHANGE_NUMBER:
-        function = new TdApi.SendPhoneNumberCode(phone, tdlib.phoneNumberAuthenticationSettings(context), new TdApi.PhoneNumberCodeTypeChange());
-        break;
-      case MODE_LOGIN:
-        function = new TdApi.SetAuthenticationPhoneNumber(phone, tdlib.phoneNumberAuthenticationSettings(context));
-        tdlib.setAuthPhoneNumber(phoneCode, phoneNumber);
-        break;
-      default:
-        throw new IllegalArgumentException("mode == " + mode);
+    final String phone = "+" + phoneCode + phoneNumber;
+    final TdApi.Function<?> function = createPhoneRequest(phone);
+    if (isUnauthorized()) {
+      tdlib.setAuthPhoneNumber(phoneCode, phoneNumber);
     }
     RunnableBool act = (tokenVerified) -> tdlib.awaitReadyOrWaitingForData(() -> {
       tdlib.client().send(function, object -> runOnUiThreadOptional(() -> {
@@ -1172,13 +1174,16 @@ public class PhoneController extends EditBaseController<Void> implements Setting
             break;
           }
           case TdApi.AuthenticationCodeInfo.CONSTRUCTOR: {
+            if (mode != Mode.CHANGE_NUMBER) {
+              break;
+            }
             PasswordController passwordController = new PasswordController(context, tdlib);
             passwordController.setArguments(new PasswordController.Args(PasswordController.MODE_CODE_CHANGE, (TdApi.AuthenticationCodeInfo) object, Strings.formatPhone(phone)));
             navigateTo(passwordController);
             break;
           }
           case TdApi.ImportedContacts.CONSTRUCTOR: {
-            if (mode == MODE_ADD_CONTACT) {
+            if (mode == Mode.ADD_CONTACT) {
               final TdApi.ImportedContacts contacts = (TdApi.ImportedContacts) object;
               final long[] userIds = contacts.userIds;
               runOnUiThreadOptional(() -> {
@@ -1231,7 +1236,7 @@ public class PhoneController extends EditBaseController<Void> implements Setting
         }
       }));
     });
-    if (mode == MODE_LOGIN) {
+    if (isUnauthorized()) {
       tdlib.context().checkDeviceToken(0, tokenVerified -> {
         tdlib.checkConnectionParams();
         act.runWithBool(tokenVerified);
@@ -1239,8 +1244,6 @@ public class PhoneController extends EditBaseController<Void> implements Setting
     } else {
       act.runWithBool(false);
     }
-
-    return true;
   }
 
   private static class HelpInfo {
@@ -1281,7 +1284,7 @@ public class PhoneController extends EditBaseController<Void> implements Setting
         message = Lang.getString(R.string.email_BannedNumber_text, phoneNumber) + "\n\n" + tdlib.emailMetadata();
         break;
       default: {
-        if (mode != MODE_LOGIN)
+        if (!isUnauthorized())
           return null;
         res = R.string.login_error;
         email = Lang.getStringSecure(R.string.email_SmsHelp);
@@ -1315,13 +1318,13 @@ public class PhoneController extends EditBaseController<Void> implements Setting
   private boolean oneShot;
 
   public void onAuthorizationReady () {
-    if (UI.inTestMode() && codeView != null && numberView != null && isFocused()) {
+    if (mode == Mode.LOGIN && UI.inTestMode() && codeView != null && numberView != null && isFocused()) {
       makeRequest();
     }
   }
 
   private void makeTestRequest () {
-    if (codeView != null && numberView != null) {
+    if (mode == Mode.LOGIN && codeView != null && numberView != null) {
       final String phoneCode = "99";
       final StringBuilder b = new StringBuilder(4).append("966").append(Config.ROBOT_DC_ID);
       if (UI.TEST_MODE == UI.TEST_MODE_USER) {
@@ -1341,7 +1344,7 @@ public class PhoneController extends EditBaseController<Void> implements Setting
   private AlertPopup emulatorPrompt;
 
   private void showEmulatorPrompt () {
-    if (mode != MODE_LOGIN) {
+    if (!isUnauthorized()) {
       return;
     }
     context.forceRunEmulatorChecks(detectionResult -> executeOnUiThreadOptional(() -> {
@@ -1426,6 +1429,10 @@ public class PhoneController extends EditBaseController<Void> implements Setting
 
   @Override
   public void destroy () {
+    if (loginConfirmation != null) {
+      loginConfirmation.dismiss();
+      loginConfirmation = null;
+    }
     super.destroy();
     TGLegacyManager.instance().removeEmojiListener(adapter);
   }
@@ -1439,11 +1446,11 @@ public class PhoneController extends EditBaseController<Void> implements Setting
     }
     oneShot = true;
     switch (mode) {
-      case MODE_CHANGE_NUMBER: {
+      case CHANGE_NUMBER: {
         destroyStackItemById(R.id.controller_editPhone);
         break;
       }
-      case MODE_LOGIN: {
+      case LOGIN, ADD_ACCOUNT: {
         if (Config.REMOVE_INTRO) {
           destroyStackItemById(R.id.controller_intro);
         }

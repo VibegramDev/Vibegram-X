@@ -1033,8 +1033,7 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
     List<HapticMenuHelper.MenuItem> items = new ArrayList<>(2);
     items.add(new HapticMenuHelper.MenuItem(R.id.btn_vgNewContact, Lang.getString(R.string.vg_NewContact), R.drawable.baseline_person_add_24)
       .setOnClickListener((view, parentView, menuItem) -> {
-        PhoneController c = new PhoneController(context, tdlib);
-        c.setMode(PhoneController.MODE_ADD_CONTACT);
+        PhoneController c = PhoneController.forNewContact(context, tdlib);
         UI.navigateTo(c);
         return true;
       }));

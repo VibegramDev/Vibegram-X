@@ -459,7 +459,7 @@ public class MainActivity extends BaseActivity implements GlobalAccountListener,
         if (c != null && c.isSameAccount(account) && c.isUnauthorized() && c instanceof PhoneController && !((PhoneController) c).isAccountAdd())
           return;
       }
-      PhoneController c = new PhoneController(this, account.tdlib());
+      PhoneController c = PhoneController.forLogin(this, account.tdlib());
       navigation.setControllerAnimated(c, true, false);
       return;
     }
@@ -677,12 +677,12 @@ public class MainActivity extends BaseActivity implements GlobalAccountListener,
     ViewController<?> c = generateUnauthorizedController(account.tdlib());
     if (c != null) {
       navigation.initController(c);
-      c = new PhoneController(this, account.tdlib());
+      c = PhoneController.forLogin(this, account.tdlib());
       navigation.insertController(c, 0);
       return;
     }
     if (IntroController.isIntroAttemptedButFailed() || !IntroController.hasDefaultGlConfig()) {
-      navigation.initController(new PhoneController(this, account.tdlib()));
+      navigation.initController(PhoneController.forLogin(this, account.tdlib()));
     } else {
       navigation.initController(new IntroController(this, account.tdlib()));
     }

@@ -179,8 +179,7 @@ public class ContactsCallsController extends ViewPagerController<Void> {
   @Override
   public void onMenuItemPressed (int id, View view) {
     if (id == R.id.menu_btn_addContact) {
-      PhoneController c = new PhoneController(context, tdlib);
-      c.setMode(PhoneController.MODE_ADD_CONTACT);
+      PhoneController c = PhoneController.forNewContact(context, tdlib);
       navigateTo(c);
     } else if (id == R.id.menu_btn_settings && BuildConfig.CALLS_AVAILABLE) {
       tdlib.ui().openCallSettings(this);
