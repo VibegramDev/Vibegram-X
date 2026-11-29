@@ -164,6 +164,11 @@ final class WebAppBridge implements WebAppSensors.Listener {
       invoiceAttempt = null;
     }
     lastUserGestureMs = 0;
+    releaseDocumentServices();
+  }
+
+  /** Sensors and a location request belong to the document that started them. */
+  private void releaseDocumentServices () {
     if (sensors != null) {
       sensors.release();
       sensors = null;
@@ -172,6 +177,8 @@ final class WebAppBridge implements WebAppSensors.Listener {
       location.release();
       location = null;
     }
+    // A released request never calls back, so the next document must be able to ask again.
+    isLocationRequestPending = false;
   }
 
   void onUserInteraction () {
@@ -194,10 +201,7 @@ final class WebAppBridge implements WebAppSensors.Listener {
   void release () {
     documentGeneration++;
     invoiceAttempt = null;
-    if (sensors != null) {
-      sensors.release();
-      sensors = null;
-    }
+    releaseDocumentServices();
   }
 
   boolean consumeUserGesture () {
@@ -701,6 +705,9 @@ final class WebAppBridge implements WebAppSensors.Listener {
         }
         isLocationRequestPending = true;
         location().request(controller, controller.getBotName(), payload -> {
+          if (generation != documentGeneration) {
+            return;
+          }
           isLocationRequestPending = false;
           reply(generation, "location_requested", payload);
           reply(generation, "location_checked", location().check());

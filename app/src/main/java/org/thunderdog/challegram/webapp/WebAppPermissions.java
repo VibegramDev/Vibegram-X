@@ -33,7 +33,8 @@ final class WebAppPermissions {
   static void onPermissionRequest (
     ViewController<?> context,
     String botName,
-    PermissionRequest request
+    PermissionRequest request,
+    me.vkryl.core.lambda.FutureBool isCurrent
   ) {
     final String[] resources = request.getResources();
     boolean audio = false, video = false, other = false;
@@ -62,8 +63,8 @@ final class WebAppPermissions {
       permissions = new String[] {Manifest.permission.RECORD_AUDIO};
       textRes = R.string.vg_BotWebViewRequestMicrophonePermission;
     }
-    WebApp.askPermission(context, botName, textRes, permissions, granted -> {
-      if (granted) {
+    WebApp.askPermission(context, botName, textRes, permissions, isCurrent, granted -> {
+      if (granted && isCurrent.getBoolValue()) {
         request.grant(resources);
       } else {
         request.deny();

@@ -236,6 +236,7 @@ public class WebAppController extends ViewController<WebAppController.Args> impl
   private boolean isLaunchClosed;
   private boolean requireSameOrigin;
   private @Nullable String trustedOrigin;
+  private int permissionGeneration;
   private boolean isPageLoaded, isMinimized, isClosing, hasShown;
   private boolean isBackButtonVisible, isSettingsButtonVisible, needClosingConfirmation;
   private boolean allowSwipes = true;
@@ -397,6 +398,12 @@ public class WebAppController extends ViewController<WebAppController.Args> impl
     boolean isDefaultPort = port == -1 || (port == 80 && scheme.equals("http")) ||
       (port == 443 && scheme.equals("https"));
     return scheme + "://" + host.toLowerCase(Locale.ROOT) + (isDefaultPort ? "" : ":" + port);
+  }
+
+  private boolean isPermissionRequestAllowed (String origin, int generation) {
+    return generation == permissionGeneration && !isDestroyed() && !isClosing && !isMinimized
+      && webView != null && trustedOrigin != null && trustedOrigin.startsWith("https://")
+      && trustedOrigin.equals(getOrigin(origin)) && trustedOrigin.equals(getOrigin(webView.getUrl()));
   }
 
   // View
@@ -1141,8 +1148,8 @@ public class WebAppController extends ViewController<WebAppController.Args> impl
       return;
     }
     requireSameOrigin = url.requireSameOrigin;
-    trustedOrigin = requireSameOrigin ? getOrigin(url.url) : null;
-    if ((requireSameOrigin && trustedOrigin == null) || !bridge.attachTo(webView, trustedOrigin)) {
+    trustedOrigin = getOrigin(url.url);
+    if ((requireSameOrigin && trustedOrigin == null) || !bridge.attachTo(webView, requireSameOrigin ? trustedOrigin : null)) {
       UI.showToast(R.string.vg_BotWebViewNotAvailablePlaceholder, Toast.LENGTH_LONG);
       closeNow();
       return;
@@ -1806,6 +1813,7 @@ public class WebAppController extends ViewController<WebAppController.Args> impl
       return;
     }
     isMinimized = true;
+    permissionGeneration++;
     if (isOrientationLocked) {
       setOrientationLockFlag(false);
     }
@@ -2008,6 +2016,7 @@ public class WebAppController extends ViewController<WebAppController.Args> impl
     @Override
     public void onPageStarted (WebView view, String url, Bitmap favicon) {
       super.onPageStarted(view, url, favicon);
+      permissionGeneration++;
       bridge.onPageStarted();
       view.getSettings().setMediaPlaybackRequiresUserGesture(true);
     }
@@ -2165,6 +2174,8 @@ public class WebAppController extends ViewController<WebAppController.Args> impl
   }
 
   private final class MiniAppChromeClient extends WebChromeClient {
+    private @Nullable PermissionRequest pendingPermissionRequest;
+    private int geolocationRequestId;
     @Override
     public void onProgressChanged (WebView view, int newProgress) {
       setLoadingProgress(newProgress / 100f);
@@ -2264,7 +2275,23 @@ public class WebAppController extends ViewController<WebAppController.Args> impl
 
     @Override
     public void onPermissionRequest (PermissionRequest request) {
-      WebApp.onPermissionRequest(WebAppController.this, getBotName(), request);
+      final String origin = request.getOrigin().toString();
+      final int generation = permissionGeneration;
+      // Check the requesting frame, not just the top-level page named in the bot prompt.
+      if (!isPermissionRequestAllowed(origin, generation)) {
+        request.deny();
+        return;
+      }
+      pendingPermissionRequest = request;
+      WebApp.onPermissionRequest(WebAppController.this, getBotName(), request,
+        () -> pendingPermissionRequest == request && isPermissionRequestAllowed(origin, generation));
+    }
+
+    @Override
+    public void onPermissionRequestCanceled (PermissionRequest request) {
+      if (pendingPermissionRequest == request) {
+        pendingPermissionRequest = null;
+      }
     }
 
     @Override
@@ -2272,7 +2299,19 @@ public class WebAppController extends ViewController<WebAppController.Args> impl
       String origin,
       GeolocationPermissions.Callback callback
     ) {
-      WebApp.onGeolocationPermissionRequest(WebAppController.this, getBotName(), origin, callback);
+      final int generation = permissionGeneration;
+      final int requestId = ++geolocationRequestId;
+      if (!isPermissionRequestAllowed(origin, generation)) {
+        callback.invoke(origin, false, false);
+        return;
+      }
+      WebApp.onGeolocationPermissionRequest(WebAppController.this, getBotName(), origin, callback,
+        () -> requestId == geolocationRequestId && isPermissionRequestAllowed(origin, generation));
+    }
+
+    @Override
+    public void onGeolocationPermissionsHidePrompt () {
+      geolocationRequestId++;
     }
 
     @Override
