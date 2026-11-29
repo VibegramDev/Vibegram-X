@@ -21,10 +21,15 @@ files = {
       void onMessageContentChanged(long chat, long mid, TdApi.MessageContent content);
       void onMessagesDeleted(long chat, long[] ids);
     }}''',
-    'TdlibForumTopicManager.java': f'''package {pkg}; import org.drinkless.tdlib.TdApi.*;
+    'me/vkryl/core/lambda/RunnableData.java': 'package me.vkryl.core.lambda; public interface RunnableData<T> { void runWithData(T data); }',
+    'TdlibForumTopicManager.java': f'''package {pkg}; import org.drinkless.tdlib.TdApi.*; import me.vkryl.core.lambda.RunnableData;
     class TdlibForumTopicManager {{
+      final Tdlib tdlib; TdlibForumTopicManager(Tdlib tdlib) {{ this.tdlib = tdlib; }}
       void putTopics(long id, ForumTopic[] topics) {{}}
       void putTopic(long id, ForumTopic topic) {{}}
+      void refreshTopic(long chatId, int id, RunnableData<ForumTopic> callback) {{
+        tdlib.send(new GetForumTopic(chatId, id), r -> callback.runWithData(r instanceof ForumTopic ? (ForumTopic) r : null));
+      }}
     }}''',
     'Tdlib.java': f'''package {pkg};
     import java.util.*; import java.util.function.Consumer; import org.drinkless.tdlib.TdApi;
@@ -33,7 +38,7 @@ files = {
       final Queue<Request> requests = new ArrayDeque<>(); int listeners;
       Tdlib client() {{ return this; }}
       Tdlib listeners() {{ return this; }}
-      TdlibForumTopicManager topics() {{ return new TdlibForumTopicManager(); }}
+      TdlibForumTopicManager topics() {{ return new TdlibForumTopicManager(this); }}
       boolean isBotForum(long chatId) {{ return chatId == 9; }}
       void awaitInitialization(Runnable callback) {{ callback.run(); }}
       boolean isAuthorized() {{ return true; }}
@@ -63,6 +68,10 @@ files = {
         int[] calls = {{0}}; Runnable a = () -> {{}}, b = () -> calls[0]++;
         l.addListener(a); l.addListener(b); check(d.requests.size()==1 && d.listeners==2, "one request and one subscription per chat");
         answer(d, 0, 2, topic(1,false), topic(2,false));
+        check(l.visibleTopic(2) != null && l.visibleTopic(21) == null && l.visibleTopic(0) == null, "restore only a currently cached topic; zero is the whole chat");
+        var hidden = new ForumTopicInfo(); hidden.chatId=7; hidden.forumTopicId=1; hidden.isHidden=true;
+        l.onForumTopicInfoChanged(hidden);
+        check(l.visibleTopic(1)==null && ids(l).contains(1), "do not reopen hidden General, but keep its row for management");
         l.loadMore(); l.loadMore(); l.removeListener(a); check(d.requests.size()==1 && d.listeners==2, "page stays owned during screen handoff");
         l.refresh(); answer(d, 2, 4, topic(2,false), topic(3,false), topic(4,false));
         check(ids(l).equals(java.util.List.of(1,2,3,4)), "continuation deduplicates and reaches the live listener");
@@ -80,6 +89,7 @@ files = {
         bot.loadMore(); check(d.requests.isEmpty(), "scrolling cannot loop on a failed cursor");
         bot.retry(); bot.retry(); check(bot.isLoading() && !bot.hasLoadError() && d.requests.size() == 1, "explicit retry keeps a single request");
         bot.remove(6); answer(d,5,0,topic(6,false),topic(7,false));
+        check(bot.visibleTopic(6)==null && bot.visibleTopic(7)!=null, "removed topics are never restored");
         check(ids(bot).equals(java.util.List.of(7)), "in-flight page cannot resurrect a removed topic");
         bot.refresh(); bot.resetAfterClientRestart();
         answer(d,0,0,topic(8,false));
@@ -87,6 +97,7 @@ files = {
         answer(d,0,0,topic(9,false));
         check(ids(bot).equals(java.util.List.of(9)), "active screen gets the restarted client’s data");
         bot.destroy(); check(d.listeners==0,"destroy unsubscribes");
+        checkConfirmedEmpty();
         checkReopen();
         checkDraftOrder();
         checkPartialRead();
@@ -97,6 +108,24 @@ files = {
         checkConflictingCountRetriesOnce();
         checkInitialRetry();
         System.out.println("PASS shared list: handoff, dedup, pin refresh, tail, cursor, accounts, bot filter, deletion, reset, reopen, draft, unread, retry");
+      }}
+      static void checkConfirmedEmpty() {{
+        var d=new Tdlib(); var bot=new ForumTopicList(d,9); Runnable listener=()->{{}};
+        check(!bot.isKnownEmpty(),"a cold cache isn't known empty");
+        bot.addListener(listener); check(!bot.isKnownEmpty(),"loading isn't known empty");
+        var general=topic(5,false); general.info.isGeneral=true;
+        answer(d,0,5,general);
+        check(!bot.isKnownEmpty(),"hidden General with next page isn't known empty");
+        answer(d,5,5,general);
+        check(!bot.isKnownEmpty(),"stalled cursor isn't known empty");
+        bot.removeListener(listener); bot.addListener(listener); answer(d,0,0,general);
+        check(bot.isKnownEmpty(),"hidden General on a complete list confirms there are no topics");
+        bot.resetAfterClientRestart();
+        check(!bot.isKnownEmpty(),"client restart invalidates a known empty list");
+        d.requests.remove().callback().accept(new org.drinkless.tdlib.TdApi.Error());
+        check(!bot.isKnownEmpty(),"an error isn't known empty");
+        bot.retry(); answer(d,0,0,topic(6,false));
+        check(!bot.isKnownEmpty(),"existing topic prevents direct route");
       }}
       static void checkReopen() {{
         var d = new Tdlib(); var l = new ForumTopicList(d, 7); Runnable a = () -> {{}};

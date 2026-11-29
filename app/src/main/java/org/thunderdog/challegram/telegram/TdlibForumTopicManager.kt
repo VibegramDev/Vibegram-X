@@ -2,6 +2,7 @@ package org.thunderdog.challegram.telegram
 
 import android.os.SystemClock
 import androidx.annotation.UiThread
+import me.vkryl.core.lambda.RunnableData
 import me.vkryl.core.reference.ReferenceMap
 import org.drinkless.tdlib.TdApi.*
 import org.thunderdog.challegram.data.TD
@@ -158,6 +159,7 @@ class TdlibForumTopicManager(
       update.forumTopicId
     )
     setMuteEndTime(key, update.notificationSettings)
+    markRefreshStale(key)
     val isUpdated = replaceExisting(key) { previous, _ ->
       previous?.let { ForumTopicState.withUpdate(it, update) }
     }
@@ -190,6 +192,7 @@ class TdlibForumTopicManager(
     if (topicId !is MessageTopicForum) {
       return
     }
+    markRefreshStale(Key(message.chatId, topicId.forumTopicId))
     replaceExisting(Key(message.chatId, topicId.forumTopicId)) { previous, _ ->
       previous?.let { ForumTopicState.withMessage(it, message, 0).takeUnless { next -> next === previous } }
     }
@@ -210,4 +213,51 @@ class TdlibForumTopicManager(
     observers.remove(key, observer)
   }
 
+  // Server state of a topic (unread count isn't in updates)
+
+  private class Refresh {
+    @JvmField val callbacks = ArrayList<RunnableData<ForumTopic?>>(2)
+    /** An update of the topic arrived after the request had been sent: its answer may predate it */
+    @JvmField var isStale = false
+  }
+
+  private val refreshes = HashMap<Key, Refresh>()
+
+  private fun markRefreshStale(key: Key) {
+    synchronized(refreshes) {
+      refreshes[key]?.isStale = true
+    }
+  }
+
+  /**
+   * Requests the topic from the server. Callers reacting to the same update share one request;
+   * a request sent before the latest update of the topic isn't shared. The callback is called on a TDLib thread,
+   * with null on error.
+   */
+  fun refreshTopic(chatId: Long, forumTopicId: Int, callback: RunnableData<ForumTopic?>) {
+    val key = Key(chatId, forumTopicId)
+    val refresh = synchronized(refreshes) {
+      val pending = refreshes[key]
+      if (pending != null && !pending.isStale) {
+        pending.callbacks.add(callback)
+        return
+      }
+      Refresh().also {
+        it.callbacks.add(callback)
+        refreshes[key] = it
+      }
+    }
+    tdlib.client().send(GetForumTopic(chatId, forumTopicId)) { result ->
+      val topic = result as? ForumTopic
+      val callbacks = synchronized(refreshes) {
+        if (refreshes[key] === refresh) {
+          refreshes.remove(key)
+        }
+        ArrayList(refresh.callbacks)
+      }
+      for (it in callbacks) {
+        it.runWithData(topic)
+      }
+    }
+  }
 }

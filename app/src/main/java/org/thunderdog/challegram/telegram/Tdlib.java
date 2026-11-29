@@ -3432,6 +3432,10 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
     return supergroup != null && supergroup.isForum;
   }
 
+  public boolean isForumChat (long chatId) {
+    return isForum(chatId) || isBotForum(chatId);
+  }
+
   /** Chat with a bot that has topics: it opens as topics, like a forum. */
   public boolean isBotForum (long chatId) {
     TdApi.UserTypeBot bot = chatBotType(chatId);
@@ -3444,7 +3448,7 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
     return bot != null && bot.hasTopics && bot.allowsUsersToCreateTopics;
   }
 
-  private @Nullable TdApi.UserTypeBot chatBotType (long chatId) {
+  @Nullable TdApi.UserTypeBot chatBotType (long chatId) {
     TdApi.User user = chatUser(chatId);
     if (user != null && user.type.getConstructor() == TdApi.UserTypeBot.CONSTRUCTOR) {
       return (TdApi.UserTypeBot) user.type;
@@ -3771,7 +3775,7 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
         return;
       }
     }
-    client().send(new TdApi.GetForumTopic(chatId, topicId), result -> {
+    topics.refreshTopic(chatId, topicId, topic -> {
       boolean needRefresh;
       synchronized (dataLock) {
         ForumUnreadTopics unreadTopics = forumUnreadTopics.get(chatId);
@@ -3780,8 +3784,7 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
         }
         unreadTopics.refreshingTopics.remove(topicId);
         needRefresh = unreadTopics.pendingRefreshTopics.remove(topicId);
-        if (result.getConstructor() == TdApi.ForumTopic.CONSTRUCTOR) {
-          TdApi.ForumTopic topic = (TdApi.ForumTopic) result;
+        if (topic != null) {
           if (topic.unreadCount > 0 && !topic.info.isHidden) {
             unreadTopics.topics.put(topicId, topic.lastMessage != null ? topic.lastMessage.id : Long.MAX_VALUE);
             unreadTopics.unreadMessageCounts.put(topicId, topic.unreadCount);
