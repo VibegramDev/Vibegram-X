@@ -7074,7 +7074,7 @@ public class MediaViewController extends ViewController<MediaViewController.Args
       case PaintMode.FREE_MOVEMENT:
         return R.drawable.baseline_zoom_out_map_24;
       case PaintMode.ARROW:
-        return R.drawable.baseline_arrow_upward_24;
+        return R.drawable.baseline_north_east_24;
       case PaintMode.RECTANGLE:
         return R.drawable.baseline_crop_3_2_24;
     }
@@ -7108,7 +7108,7 @@ public class MediaViewController extends ViewController<MediaViewController.Args
     strings.append(R.string.PaintModeDoodle);
 
     ids.append(R.id.paint_mode_arrow);
-    icons.append(R.drawable.baseline_arrow_upward_24);
+    icons.append(R.drawable.baseline_north_east_24);
     strings.append(R.string.PaintModeArrow);
 
     ids.append(R.id.paint_mode_rect);
