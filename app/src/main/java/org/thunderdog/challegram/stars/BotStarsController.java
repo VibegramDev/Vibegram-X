@@ -435,7 +435,9 @@ public class BotStarsController extends RecyclerViewController<BotStarsControlle
   @Override
   public void onClick (View v) {
     // Rows of the overview are informational.
-    if (v.getId() == R.id.btn_vgBotStarsWithdraw) {
+    if (v.getId() == R.id.btn_vgStarsRetry && transactions != null) {
+      transactions.retryPage();
+    } else if (v.getId() == R.id.btn_vgBotStarsWithdraw) {
       requestWithdrawal();
     } else if (v.getId() == R.id.btn_vgBotStarsAds) {
       openAds();

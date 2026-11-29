@@ -228,6 +228,8 @@
   <string name="vg_StarsTransactions">История операций</string>
   <string name="vg_StarsTransactionsAll">Все операции</string>
   <string name="vg_StarsTransactionsEmpty">Операций пока нет</string>
+  <string name="vg_StarsTransactionsLoadError">Не удалось загрузить операции</string>
+  <string name="vg_StarsTransactionsRetry">Повторить</string>
   <string name="vg_StarsTransactionsIncoming">Зачисления</string>
   <string name="vg_StarsTransactionsOutgoing">Списания</string>
   <string name="vg_StarsTypeMessageFor">Сообщение за ⭐️%1$s</string>
