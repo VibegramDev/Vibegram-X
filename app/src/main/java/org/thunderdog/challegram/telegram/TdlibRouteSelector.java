@@ -37,21 +37,13 @@ public class TdlibRouteSelector implements Comparator<Settings.Proxy> {
   private final CancellationSignal cancellationSignal;
   private final IntSet failedProxyIds = new IntSet();
   private int pendingProxyId = Settings.PROXY_ID_UNKNOWN;
-  public TdlibRouteSelector (Tdlib tdlib, boolean allowDirect, int failedProxyId) {
-    this(tdlib);
-    if (!allowDirect) {
-      markAsFailed(Settings.PROXY_ID_NONE);
-    }
+  public TdlibRouteSelector (Tdlib tdlib, int failedProxyId) {
+    this.tdlib = tdlib;
+    this.routes = Settings.instance().getAvailableProxies();
+    this.cancellationSignal = new CancellationSignal();
     if (failedProxyId != Settings.PROXY_ID_UNKNOWN) {
       markAsFailed(failedProxyId);
     }
-  }
-
-  public TdlibRouteSelector (Tdlib tdlib) {
-    this.tdlib = tdlib;
-    this.routes = Settings.instance().getAvailableProxies();
-    this.routes.add(0, Settings.Proxy.noProxy(true));
-    this.cancellationSignal = new CancellationSignal();
     routes.sort(this);
   }
 

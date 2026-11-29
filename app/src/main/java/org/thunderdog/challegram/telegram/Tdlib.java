@@ -9869,7 +9869,6 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
     TdlibRouteSelector routeSelector;
     if (this.routeSelector == null || this.routeSelector.isEmpty()) {
       this.routeSelector = routeSelector = new TdlibRouteSelector(this,
-        settings.checkProxySetting(Settings.PROXY_FLAG_SWITCH_ALLOW_DIRECT),
         !byUserRequest ? effectiveProxyId : Settings.PROXY_ID_UNKNOWN
       );
     } else {
@@ -9889,13 +9888,9 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
         return;
       }
       ui().post(() -> {
-        if (!routeSelector.isCanceled() && isConnectingOrUpdating()) {
+        if (!routeSelector.isCanceled() && isConnectingOrUpdating() && !suggestedProxy.isDirect()) {
           routeSelector.markAsPending(suggestedProxy.id);
-          if (suggestedProxy.isDirect()) {
-            Settings.instance().disableProxy();
-          } else {
-            Settings.instance().addOrUpdateProxy(suggestedProxy.proxy, suggestedProxy.description, true, suggestedProxy.id);
-          }
+          Settings.instance().addOrUpdateProxy(suggestedProxy.proxy, suggestedProxy.description, true, suggestedProxy.id);
           // dispatch "Trying better route…"
           runOnTdlibThread(this::notifyConnectionDisplayStatusChanged);
         }

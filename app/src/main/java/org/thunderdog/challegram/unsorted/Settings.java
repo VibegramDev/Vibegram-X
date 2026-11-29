@@ -4998,7 +4998,7 @@ public class Settings {
   public static final int PROXY_FLAG_USE_FOR_CALLS = 1 << 1;
   public static final int PROXY_FLAG_SHOW_ERRORS = 1 << 2;
   public static final int PROXY_FLAG_SWITCH_AUTOMATICALLY = 1 << 3;
-  public static final int PROXY_FLAG_SWITCH_ALLOW_DIRECT = 1 << 4;
+  // Bit 4 previously permitted direct auto-switching; do not reuse it in persisted settings.
 
   public static final int PROXY_ID_UNKNOWN = -1;
   public static final int PROXY_ID_NONE = 0;

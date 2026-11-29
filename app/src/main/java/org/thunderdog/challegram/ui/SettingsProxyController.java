@@ -49,6 +49,7 @@ import org.thunderdog.challegram.widget.RadioView;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Iterator;
 import java.util.List;
 
 import me.vkryl.core.ArrayUtils;
@@ -614,6 +615,12 @@ public class SettingsProxyController extends RecyclerViewController<Void> implem
       Settings.instance().disableProxy();
     }
     if (Settings.instance().removeProxy(proxyId)) {
+      // A removed proxy must not be pinged by the queue: it may be an address the user no longer wants to contact
+      for (Iterator<Settings.Proxy> it = webPingQueue.iterator(); it.hasNext(); ) {
+        if (it.next().id == proxyId) {
+          it.remove();
+        }
+      }
       int i = indexOfProxy(proxyId);
       if (i != -1) {
         adapter.removeRange(i - 1, 2);
@@ -629,6 +636,7 @@ public class SettingsProxyController extends RecyclerViewController<Void> implem
   @Override
   public void destroy () {
     super.destroy();
+    webPingQueue.clear();
     Settings.instance().removeProxyListener(this);
     tdlib.listeners().unsubscribeFromConnectivityUpdates(this);
     tdlib.context().global().removeProxyListener(this);
@@ -643,11 +651,7 @@ public class SettingsProxyController extends RecyclerViewController<Void> implem
     } else if (viewId == R.id.btn_proxyAutoSwitch) {
       boolean res = adapter.toggleView(v);
       if (res) {
-        Settings.instance().setProxySetting(
-          Settings.PROXY_FLAG_SWITCH_AUTOMATICALLY |
-            Settings.PROXY_FLAG_SWITCH_ALLOW_DIRECT,
-          true
-        );
+        Settings.instance().setProxySetting(Settings.PROXY_FLAG_SWITCH_AUTOMATICALLY, true);
         if (tdlib.isConnectingOrUpdating()) {
           tdlib.resolveConnectionIssues();
         }
