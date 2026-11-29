@@ -2258,10 +2258,11 @@ public class MessagesController extends ViewController<MessagesController.Argume
 
   /**
    * Height of the part of the list the expanded round video may take: below the pinned/top bars and the player bar
-   * (it shows up as soon as the round plays), above the composer. -1 while the list is not laid out.
+   * (it shows up as soon as the round plays), above the composer. Return -1 during background message
+   * layout or before the view is ready; the round checks again on the UI thread before expanding.
    */
   public int getExpandedRoundMaxHeight () {
-    if (messagesView == null || messagesView.getMeasuredHeight() == 0 || messagesView.getWindowToken() == null) {
+    if (!UI.inUiThread() || messagesView == null || messagesView.getMeasuredHeight() == 0 || messagesView.getWindowToken() == null) {
       return -1;
     }
     int bottom = getFloatingComposerTop(messagesView);
