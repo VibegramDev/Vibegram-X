@@ -40,7 +40,6 @@ import org.thunderdog.challegram.navigation.NavigationStack;
 import org.thunderdog.challegram.telegram.Tdlib;
 import org.thunderdog.challegram.telegram.TdlibUi;
 import org.thunderdog.challegram.theme.ColorId;
-import org.thunderdog.challegram.tool.Keyboard;
 import org.thunderdog.challegram.tool.Screen;
 import org.thunderdog.challegram.tool.Strings;
 import org.thunderdog.challegram.tool.Views;
@@ -631,24 +630,24 @@ public class CreatePollController extends RecyclerViewController<CreatePollContr
     if (options.size() >= maxPollOptionCount || isAdding)
       return false;
     int i = adapter.indexOfViewById(R.id.optionAdd);
+    if (i == -1)
+      return false;
     isAdding = true;
-    int targetIndex;
-    if (options.size() + 1 == maxPollOptionCount) {
-      adapter.setItem(targetIndex = i, createNewOption());
+    boolean replaceAddRow = options.size() + 1 == maxPollOptionCount;
+    ListItem item = createNewOption();
+    if (replaceAddRow) {
+      adapter.setItem(i, item);
     } else {
-      adapter.getItems().add(i - 1, createNewOption());
+      adapter.getItems().add(i - 1, item);
       adapter.getItems().add(i - 1, new ListItem(ListItem.TYPE_SEPARATOR_FULL));
       decoration.lastRange()[1] += 2;
-      targetIndex = i;
       adapter.notifyItemRangeInserted(i, 2);
-      // getRecyclerView().invalidateItemDecorations();
     }
     updateLimit();
     tdlib.ui().postDelayed(() -> {
       isAdding = false;
-      View view = getRecyclerView().getLayoutManager().findViewByPosition(targetIndex);
-      if (view instanceof ViewGroup) {
-        Keyboard.show(((MaterialEditTextGroup) ((ViewGroup) view).getChildAt(0)).getEditText());
+      if (!isDestroyed()) {
+        adapter.focusEditText(getRecyclerView(), item);
       }
     }, 180);
     return true;
@@ -662,12 +661,7 @@ public class CreatePollController extends RecyclerViewController<CreatePollContr
     options.remove(i);
     boolean hideKeyboard = true;
     if (!options.isEmpty()) {
-      int nextIndex = adapter.indexOfView(options.get(i > 0 ? i - 1 : 0));
-      View view = getRecyclerView().getLayoutManager().findViewByPosition(nextIndex);
-      if (view instanceof ViewGroup) {
-        Keyboard.show(((MaterialEditTextGroup) ((ViewGroup) view).getChildAt(0)).getEditText());
-        hideKeyboard = false;
-      }
+      hideKeyboard = !adapter.focusEditText(getRecyclerView(), options.get(i > 0 ? i - 1 : 0));
     }
     int adapterPosition = adapter.indexOfView(option);
     if (adapterPosition == -1)
@@ -774,14 +768,6 @@ public class CreatePollController extends RecyclerViewController<CreatePollContr
     setDoneVisible(canSendPoll, true);
   }
 
-  private void requestFocus (ListItem item) {
-    int i = adapter.indexOfView(item);
-    View view = getRecyclerView().getLayoutManager().findViewByPosition(i);
-    if (view instanceof ViewGroup) {
-      Keyboard.show(((MaterialEditTextGroup) ((ViewGroup) view).getChildAt(0)).getEditText());
-    }
-  }
-
   @Override
   protected void onDoneClick () {
     send(Td.newSendOptions(), false);
@@ -814,7 +800,7 @@ public class CreatePollController extends RecyclerViewController<CreatePollContr
       return;
     TdApi.FormattedText question = TD.toFormattedText(StringUtils.trim(questionItem.getCharSequenceValue()), false);
     if (Td.isEmpty(question) || Td.codePointCount(question) > TdConstants.MAX_POLL_QUESTION_LENGTH) {
-      requestFocus(questionItem);
+      adapter.focusEditText(getRecyclerView(), questionItem);
       return;
     }
     boolean hasCustomEmoji = TD.hasCustomEmoji(question);
@@ -828,7 +814,7 @@ public class CreatePollController extends RecyclerViewController<CreatePollContr
       if (Td.isEmpty(option))
         continue;
       if (Td.codePointCount(option) > TdConstants.MAX_POLL_OPTION_LENGTH) {
-        requestFocus(optionItem);
+        adapter.focusEditText(getRecyclerView(), optionItem);
         return;
       }
       if (!hasCustomEmoji && TD.hasCustomEmoji(option)) {

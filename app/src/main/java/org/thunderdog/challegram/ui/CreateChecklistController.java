@@ -405,7 +405,7 @@ public class CreateChecklistController extends RecyclerViewController<CreateChec
       }
       tdlib.ui().postDelayed(() -> {
         if (!isDestroyed()) {
-          requestFocus(item);
+          adapter.focusEditText(getRecyclerView(), item);
         }
       }, 120);
     }
@@ -440,23 +440,22 @@ public class CreateChecklistController extends RecyclerViewController<CreateChec
     if (i == -1)
       return false;
     isAdding = true;
-    int targetIndex;
-    if (tasks.size() + 1 == maxTaskCount) {
-      adapter.setItem(targetIndex = i, newTaskItem(null));
+    boolean replaceAddRow = tasks.size() + 1 == maxTaskCount;
+    ListItem item = newTaskItem(null);
+    if (replaceAddRow) {
+      adapter.setItem(i, item);
     } else {
-      adapter.getItems().add(i - 1, newTaskItem(null));
+      adapter.getItems().add(i - 1, item);
       adapter.getItems().add(i - 1, new ListItem(ListItem.TYPE_SEPARATOR_FULL));
       decoration.lastRange()[1] += 2;
-      targetIndex = i;
       adapter.notifyItemRangeInserted(i, 2);
     }
     updateLimit();
     checkDone();
     tdlib.ui().postDelayed(() -> {
       isAdding = false;
-      View view = getRecyclerView().getLayoutManager().findViewByPosition(targetIndex);
-      if (view instanceof ViewGroup) {
-        Keyboard.show(((MaterialEditTextGroup) ((ViewGroup) view).getChildAt(0)).getEditText());
+      if (!isDestroyed()) {
+        adapter.focusEditText(getRecyclerView(), item);
       }
     }, 180);
     return true;
@@ -471,12 +470,7 @@ public class CreateChecklistController extends RecyclerViewController<CreateChec
     if (!tasks.isEmpty()) {
       ListItem nextFocus = tasks.get(i > 0 ? i - 1 : 0);
       if (!isLockedTask(nextFocus)) {
-        int nextIndex = adapter.indexOfView(nextFocus);
-        View view = getRecyclerView().getLayoutManager().findViewByPosition(nextIndex);
-        if (view instanceof ViewGroup) {
-          Keyboard.show(((MaterialEditTextGroup) ((ViewGroup) view).getChildAt(0)).getEditText());
-          hideKeyboard = false;
-        }
+        hideKeyboard = !adapter.focusEditText(getRecyclerView(), nextFocus);
       }
     }
     int adapterPosition = adapter.indexOfView(task);
@@ -584,18 +578,7 @@ public class CreateChecklistController extends RecyclerViewController<CreateChec
   }
 
   private @Nullable MaterialEditTextGroup findEmojiTargetGroup () {
-    if (emojiTargetItem == null || adapter == null) {
-      return null;
-    }
-    int i = adapter.indexOfView(emojiTargetItem);
-    if (i == -1) {
-      return null;
-    }
-    View view = getRecyclerView().getLayoutManager().findViewByPosition(i);
-    if (view instanceof ViewGroup && view.getTag() == emojiTargetItem && ((ViewGroup) view).getChildCount() > 0 && ((ViewGroup) view).getChildAt(0) instanceof MaterialEditTextGroup) {
-      return (MaterialEditTextGroup) ((ViewGroup) view).getChildAt(0);
-    }
-    return null;
+    return adapter != null ? adapter.findAttachedEditTextGroup(getRecyclerView(), emojiTargetItem) : null;
   }
 
   private @Nullable MaterialEditText findEmojiTarget () {
@@ -745,14 +728,6 @@ public class CreateChecklistController extends RecyclerViewController<CreateChec
     super.destroy();
     if (emojiLayout != null) {
       emojiLayout.destroy();
-    }
-  }
-
-  private void requestFocus (ListItem item) {
-    int i = adapter.indexOfView(item);
-    View view = getRecyclerView().getLayoutManager().findViewByPosition(i);
-    if (view instanceof ViewGroup) {
-      Keyboard.show(((MaterialEditTextGroup) ((ViewGroup) view).getChildAt(0)).getEditText());
     }
   }
 
@@ -952,7 +927,7 @@ public class CreateChecklistController extends RecyclerViewController<CreateChec
     if (args.mode != MODE_ADD_TASKS) {
       TdApi.FormattedText title = getTitle();
       if (title == null || Td.codePointCount(title) > tdlib.options().checklistTitleLengthMax) {
-        requestFocus(titleItem);
+        adapter.focusEditText(getRecyclerView(), titleItem);
         return false;
       }
     }
@@ -962,7 +937,7 @@ public class CreateChecklistController extends RecyclerViewController<CreateChec
         continue;
       TdApi.FormattedText text = getTaskText(item);
       if (text != null && Td.codePointCount(text) > maxLength) {
-        requestFocus(item);
+        adapter.focusEditText(getRecyclerView(), item);
         return false;
       }
     }
