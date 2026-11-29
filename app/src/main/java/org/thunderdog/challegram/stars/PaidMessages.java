@@ -49,6 +49,9 @@ import me.vkryl.core.lambda.RunnableLong;
  * {@link #resend}.
  */
 public final class PaidMessages {
+  /** {@link #resolveOutgoingPrice} couldn't check whether the chat charges for messages. */
+  public static final long PRICE_UNKNOWN = -1;
+
   private PaidMessages () { }
 
   // Price
@@ -96,7 +99,7 @@ public final class PaidMessages {
   /**
    * Price of a message to the chat. When the full information about the user isn't loaded but the user charges
    * for messages in general, asks TDLib whether the current user must pay (contacts and chats started by the user
-   * are free).
+   * are free). {@link #PRICE_UNKNOWN} if TDLib couldn't answer: the error is shown, nothing may be sent.
    */
   public static void resolveOutgoingPrice (@NonNull Tdlib tdlib, long chatId, @NonNull RunnableLong callback) {
     long knownPrice = knownOutgoingPrice(tdlib, chatId);
@@ -110,7 +113,11 @@ public final class PaidMessages {
       if (user != null && user.paidMessageStarCount > 0) {
         tdlib.send(new TdApi.CanSendMessageToUser(userId, false), (result, error) -> {
           long price = 0;
-          if (result != null && result.getConstructor() == TdApi.CanSendMessageToUserResultUserHasPaidMessages.CONSTRUCTOR) {
+          if (error != null) {
+            // Unknown price: the caller must not take it for a free chat.
+            UI.showError(error);
+            price = PRICE_UNKNOWN;
+          } else if (result.getConstructor() == TdApi.CanSendMessageToUserResultUserHasPaidMessages.CONSTRUCTOR) {
             price = ((TdApi.CanSendMessageToUserResultUserHasPaidMessages) result).outgoingPaidMessageStarCount;
           }
           final long finalPrice = price;
@@ -271,6 +278,10 @@ public final class PaidMessages {
     long total = 0;
     int messageCount = 0;
     for (ChatPayment payment : chats.values()) {
+      if (payment.price == PRICE_UNKNOWN) {
+        after.runWithBool(false);
+        return;
+      }
       if (payment.price > 0) {
         paid.add(payment);
         total += payment.total();
