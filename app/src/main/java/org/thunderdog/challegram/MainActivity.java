@@ -921,20 +921,17 @@ public class MainActivity extends BaseActivity implements GlobalAccountListener,
     }
 
     if (action.startsWith(Intents.ACTION_OPEN_MAIN)) {
-      int accountId = intent.getIntExtra("account_id", TdlibAccount.NO_ID);
-      if (accountId == TdlibAccount.NO_ID) {
+      TdlibManager manager = TdlibManager.instance();
+      int accountId = intent.getIntExtra(Intents.KEY_ACCOUNT_ID, TdlibAccount.NO_ID);
+      if (!manager.hasAccount(accountId)) {
         if (action.length() > Intents.ACTION_OPEN_MAIN.length() + 1) {
-          accountId = StringUtils.parseInt(action.substring(Intents.ACTION_OPEN_MAIN.length() + 1));
-          if (!TdlibManager.instance().hasAccount(accountId)) {
-            accountId = TdlibAccount.NO_ID;
-          }
+          accountId = StringUtils.parseInt(action.substring(Intents.ACTION_OPEN_MAIN.length() + 1), TdlibAccount.NO_ID);
         }
-        if (accountId == TdlibAccount.NO_ID) {
-          accountId = TdlibManager.instance().currentAccount().id;
+        if (!manager.hasAccount(accountId)) {
+          accountId = manager.currentAccount().id;
         }
-        Log.w("Received unknown accountId: %s", action);
       }
-      Tdlib tdlib = TdlibManager.instanceForAccountId(accountId).account(accountId).tdlib();
+      Tdlib tdlib = manager.account(accountId).tdlib();
       tdlib.awaitInitialization(() -> {
         tdlib.incrementUiReferenceCount();
         handler.post(() -> {
