@@ -81,6 +81,8 @@ public class Intents {
   public static final int ACTIVITY_RESULT_VIDEO_CAPTURE = 109;
   public static final int ACTIVITY_RESULT_MANAGE_STORAGE = 110;
   public static final int ACTIVITY_RESULT_WEB_APP_FILE_CHOOSER = 111;
+  public static final int ACTIVITY_RESULT_VIBEGRAM_UPDATE = 112;
+  public static final int ACTIVITY_RESULT_VIBEGRAM_UPDATE_PERMISSION = 113;
 
   private static final String PACKAGE_NAME = BuildConfig.APPLICATION_ID; // AppContext.get().getPackageName();
 
