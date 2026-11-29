@@ -262,8 +262,9 @@ final class WebAppBridge implements WebAppSensors.Listener {
     try {
       JSONArray event = new JSONArray(data);
       onEvent(generation, event.getString(0), event.isNull(1) ? null : event.getString(1));
-    } catch (JSONException e) {
-      Log.w("Invalid mini app message", e);
+    } catch (JSONException ignored) {
+      // Parser errors can include page data; keep it out of diagnostic logs.
+      Log.w("Invalid mini app message");
     }
   }
 
@@ -283,8 +284,8 @@ final class WebAppBridge implements WebAppSensors.Listener {
       }
       try {
         handleEvent(generation, eventType, eventData);
-      } catch (JSONException | IllegalArgumentException e) {
-        Log.w("Invalid mini app event %s", e, eventType);
+      } catch (JSONException | IllegalArgumentException ignored) {
+        Log.w("Invalid mini app event");
         rejectEvent(generation, eventType, eventData);
       }
     });
@@ -744,9 +745,6 @@ final class WebAppBridge implements WebAppSensors.Listener {
         break;
       case "web_app_hide_keyboard":
         controller.hideSoftwareKeyboard();
-        break;
-      default:
-        Log.v("Unknown mini app event: %s", eventType);
         break;
     }
   }
