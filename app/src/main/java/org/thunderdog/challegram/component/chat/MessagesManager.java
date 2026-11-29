@@ -639,6 +639,7 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
   }
 
   public void destroy (ViewController<?> context) {
+    tdlib.trackVisibleForumChat(this, 0);
     resetScroll();
     returnToMessageIds = null;
     returnToStates = null;
@@ -843,6 +844,7 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
         loadFromStart();
       }
     }
+    updateVisibleForumChat(isFocused);
     messageViewer = tdlib.ui().attachViewportToRecyclerView(loader.viewport(), controller.getMessagesView(), new TdlibUi.MessageViewCallback() {
       @Override
       public void onSponsoredMessageViewed (TdlibMessageViewer.Viewport viewport, View view, TdApi.SponsoredMessage sponsoredMessage, long flags, long viewId, boolean allowRequest) {
@@ -2801,7 +2803,14 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
     if (Log.isEnabled(Log.TAG_MESSAGES_LOADER)) {
       Log.i(Log.TAG_MESSAGES_LOADER, "MessagesManager checkFocus parentFocused:%b, parentPaused:%b, isFocused:%b, passcodeShowing:%b", parentFocused, parentPaused, isFocused, passcodeShowing);
     }
-    setFocused(parentFocused && !parentPaused && !passcodeShowing);
+    boolean focused = parentFocused && !parentPaused && !passcodeShowing;
+    updateVisibleForumChat(focused);
+    setFocused(focused);
+  }
+
+  private void updateVisibleForumChat (boolean focused) {
+    boolean visible = focused && !parentHidden && !inSpecialMode() && !controller.inPreviewMode() && !controller.isInForceTouchMode();
+    tdlib.trackVisibleForumChat(this, visible ? loader.getChatId() : 0);
   }
 
   public boolean needRemoveDuplicates () {

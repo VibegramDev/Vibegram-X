@@ -2708,25 +2708,17 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
 
   /**
    * Checks whether a notification comes from a topic muted by its own settings: TDLib applies only chat-level ones.
-   * The notification queue is shared by all accounts and must not wait for TDLib, so a topic that isn't known yet
-   * is requested, and the notification is removed afterwards if the topic turns out to be muted.
+   * The notification queue must not wait for TDLib. Suppress notifications until the topic settings are known.
    */
-  boolean isForumTopicNotificationMuted (long chatId, int topicId, boolean isMention, int notificationGroupId, int notificationId) {
+  boolean isForumTopicNotificationMuted (long chatId, int topicId, boolean isMention) {
     TdlibForumTopicManager.Key key = new TdlibForumTopicManager.Key(chatId, topicId);
     Boolean isMuted = topics.isNotificationMuted(key, isMention);
     if (isMuted != null) {
       return isMuted;
     }
-    final boolean[] isMutedInPlace = new boolean[1];
-    topics.findOrRequest(key, (entry, inPlace) -> {
-      boolean muted = Boolean.TRUE.equals(topics.isNotificationMuted(key, isMention));
-      if (inPlace) {
-        isMutedInPlace[0] = muted;
-      } else if (muted) {
-        client().send(new TdApi.RemoveNotification(notificationGroupId, notificationId), okHandler());
-      }
-    });
-    return isMutedInPlace[0];
+    topics.requestNotificationSettings(key);
+    // A lookup or update may have won the race while the notification queue was checking the cache.
+    return !Boolean.FALSE.equals(topics.isNotificationMuted(key, isMention));
   }
 
   public @Nullable TdApi.Chat chat (long chatId) {
@@ -5236,6 +5228,16 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
   }
 
   // Chat open/close
+
+  private final VisibleForumChats visibleForumChats = new VisibleForumChats();
+
+  public void trackVisibleForumChat (Object owner, long chatId) {
+    visibleForumChats.set(owner, chatId != 0 && isForumChat(chatId) ? chatId : 0);
+  }
+
+  boolean isForumChatVisible (long chatId) {
+    return visibleForumChats.contains(chatId);
+  }
 
   private final LongSparseArray<ArrayList<ViewController<?>>> openedChats = new LongSparseArray<>(8);
   private final LongSparseIntArray openedChatsTimes = new LongSparseIntArray();

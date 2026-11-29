@@ -17,9 +17,11 @@ class TdlibForumTopicManager(
   )
   class Entry : AbstractEntry<Key, ForumTopic> {
     @JvmField val forumTopicId: Int
+    val retryAt: Long
 
     constructor(key: Key, value: ForumTopic?, error: Error?) : super(key, value, error) {
       this.forumTopicId = key.forumTopicId
+      this.retryAt = if (error == null) Long.MAX_VALUE else SystemClock.elapsedRealtime() + 30_000L
     }
   }
 
@@ -91,12 +93,20 @@ class TdlibForumTopicManager(
    */
   fun isNotificationMuted(key: Key, isMention: Boolean): Boolean? {
     val entry = find(key) ?: return null
-    val settings = entry.value?.notificationSettings ?: return false
+    val settings = entry.value?.notificationSettings ?: return null
     return if (isMention) {
       !settings.useDefaultDisableMentionNotifications && settings.disableMentionNotifications
     } else {
       hasOwnMute(key.chatId, key.forumTopicId)
     }
+  }
+
+  fun requestNotificationSettings(key: Key) {
+    val entry = find(key)
+    if (entry != null && SystemClock.elapsedRealtime() >= entry.retryAt) {
+      evictFailedEntry(key, entry)
+    }
+    findOrRequest(key, null)
   }
 
   @TdlibThread
