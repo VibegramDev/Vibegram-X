@@ -1155,7 +1155,13 @@ public class TGMessageRich extends TGMessage implements MediaWrapper.OnClickList
         continue;
       }
       TdApi.PageBlockCaption caption = i < mediaCaptions.size() ? mediaCaptions.get(i) : null;
-      String captionString = caption != null && caption.text != null ? TD.getText(caption.text) : null;
+      String captionString = null;
+      if (caption != null && caption.text != null) {
+        // The viewer caption is plain text: spoilers stay hidden, as in the message bubble.
+        StringBuilder b = new StringBuilder();
+        TD.getText(caption.text, b, true);
+        captionString = b.toString();
+      }
       TdApi.FormattedText captionText = !StringUtils.isEmpty(captionString) ? new TdApi.FormattedText(captionString, null) : null;
       MediaItem item;
       if (wrapper.getPhoto() != null) {
