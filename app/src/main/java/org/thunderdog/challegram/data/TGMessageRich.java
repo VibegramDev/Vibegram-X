@@ -9,6 +9,7 @@ package org.thunderdog.challegram.data;
 
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.util.SparseArray;
 import android.view.MotionEvent;
@@ -19,11 +20,14 @@ import android.widget.OverScroller;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat;
 
 import org.drinkless.tdlib.TdApi;
 import org.thunderdog.challegram.component.MediaCollectorDelegate;
 import org.thunderdog.challegram.component.chat.MessageView;
 import org.thunderdog.challegram.component.chat.MessagesManager;
+import org.thunderdog.challegram.R;
+import org.thunderdog.challegram.component.chat.MessageContentAccessibility;
 import org.thunderdog.challegram.core.Lang;
 import org.thunderdog.challegram.loader.ComplexReceiver;
 import org.thunderdog.challegram.loader.DoubleImageReceiver;
@@ -145,6 +149,7 @@ public class TGMessageRich extends TGMessage implements MediaWrapper.OnClickList
   // Parsing
 
   private void parseBlocks () {
+    accessibilityGeneration++;
     destroyBlocks();
     blocks.clear();
     texts.clear();
@@ -1098,6 +1103,7 @@ public class TGMessageRich extends TGMessage implements MediaWrapper.OnClickList
   }
 
   private void toggleExpanded (Object key, boolean defaultValue) {
+    accessibilityGeneration++;
     Boolean current = expandedState.get(key);
     boolean expanded = current != null ? current : defaultValue;
     expandedState.put(key, !expanded);
@@ -1107,6 +1113,33 @@ public class TGMessageRich extends TGMessage implements MediaWrapper.OnClickList
   private boolean isExpanded (Object key, boolean defaultValue) {
     Boolean current = expandedState.get(key);
     return current != null ? current : defaultValue;
+  }
+
+  private int accessibilityGeneration;
+
+  private Runnable liveAccessibilityAction (Runnable action) {
+    final int generation = accessibilityGeneration;
+    return () -> {
+      if (generation == accessibilityGeneration) {
+        action.run();
+      }
+    };
+  }
+
+  private void addTextActions (MessageView view, TextWrapper text, @Nullable Rect clip) {
+    MessageContentAccessibility accessibility = view.getContentAccessibility();
+    if (accessibility != null) {
+      text.collectAccessibilityParts(view, clip, (key, label, bounds, click) ->
+        accessibility.add(key, label, bounds, MessageContentAccessibility.NO_CHECK_STATE, liveAccessibilityAction(click), null));
+    }
+  }
+
+  private void addToggle (MessageView view, Object key, boolean defaultValue, boolean expanded, CharSequence name, Rect bounds) {
+    MessageContentAccessibility accessibility = view.getContentAccessibility();
+    if (accessibility != null) {
+      accessibility.add(key, Lang.getString(expanded ? R.string.vg_A11yCollapse : R.string.vg_A11yExpand, name), bounds,
+        MessageContentAccessibility.NO_CHECK_STATE, liveAccessibilityAction(() -> toggleExpanded(key, defaultValue)), null);
+    }
   }
 
   // Media viewer
@@ -1233,6 +1266,7 @@ public class TGMessageRich extends TGMessage implements MediaWrapper.OnClickList
         textY += label.getHeight() + Screen.dp(4f);
       }
       text.draw(c, x + padding, textY, null, 1f, textMediaReceiver);
+      addTextActions(view, text, null);
     }
   }
 
@@ -1440,18 +1474,28 @@ public class TGMessageRich extends TGMessage implements MediaWrapper.OnClickList
       if (collapsed) {
         int saveCount = c.save();
         if (c.clipRect(textX, textY, Math.min(textX + bodyWidth, x + width - Screen.dp(20f)), textY + bodyHeight)) {
-          content.drawChildren(view, c, textX, textY, receiver, textMediaReceiver, bodyHeight);
+          MessageContentAccessibility accessibility = view.getContentAccessibility();
+          if (accessibility != null) {
+            accessibility.withoutChildren(() -> content.drawChildren(view, c, textX, textY, receiver, textMediaReceiver, bodyHeight));
+          } else {
+            content.drawChildren(view, c, textX, textY, receiver, textMediaReceiver, bodyHeight);
+          }
         }
         c.restoreToCount(saveCount);
       } else {
         content.draw(view, c, textX, textY, receiver, textMediaReceiver);
         if (credit != null) {
           credit.draw(c, textX, textY + bodyHeight + (bodyHeight > 0 ? Screen.dp(4f) : 0), null, 1f, textMediaReceiver);
+          addTextActions(view, credit, null);
         }
         scope.drawn = true;
       }
       if (canExpand) {
         drawChevron(c, x + width - Screen.dp(14f), y + height - Screen.dp(12f), !collapsed, color);
+        if (view.getContentAccessibility() != null) {
+          addToggle(view, key, false, !collapsed, Lang.getString(R.string.vg_A11yQuote),
+            new Rect(x, collapsed ? y : y + height - collapseStripHeight(), x + width, y + height));
+        }
       }
     }
 
@@ -1505,6 +1549,11 @@ public class TGMessageRich extends TGMessage implements MediaWrapper.OnClickList
       int textY = y + (headerHeight - header.getHeight()) / 2;
       drawChevron(c, x + Screen.dp(7f), y + headerHeight / 2, expanded, decentColor());
       header.draw(c, x + Screen.dp(22f), textY, null, 1f, textMediaReceiver);
+      if (view.getContentAccessibility() != null) {
+        addToggle(view, details, details.isOpen, expanded, header.getAccessibilityLabel(Lang.getString(R.string.vg_A11yDetails)),
+          new Rect(x, y, x + width, y + headerHeight));
+        addTextActions(view, header, null);
+      }
       c.drawRect(x, y + headerHeight - Math.max(1, Screen.dp(.5f)), x + width, y + headerHeight, Paints.fillingPaint(ColorUtils.alphaColor(.2f, decentColor())));
       if (expanded) {
         content.draw(view, c, x, y + headerHeight + Screen.dp(4f), receiver, textMediaReceiver);
@@ -1570,6 +1619,14 @@ public class TGMessageRich extends TGMessage implements MediaWrapper.OnClickList
 
     void setScrollX (int scrollX) {
       this.scrollX = Math.max(0, Math.min(getMaxScrollX(), scrollX));
+    }
+
+    private void scrollForAccessibility (MessageView view, int direction) {
+      if (isVisible && canInteract(this)) {
+        stopTableFling();
+        setScrollX(scrollX + direction * Math.max(1, width - Screen.dp(24f)));
+        view.invalidate();
+      }
     }
 
     TableBlock (TdApi.PageBlockTable table, Cell[][] cells, int columnCount, int rowCount) {
@@ -1673,6 +1730,15 @@ public class TGMessageRich extends TGMessage implements MediaWrapper.OnClickList
       final int ox = x - scrollX;
       final int maxScrollX = getMaxScrollX();
       final int tableHeight = height - (maxScrollX > 0 ? Screen.dp(SCROLLBAR_SPACE) : 0);
+      MessageContentAccessibility accessibility = view.getContentAccessibility();
+      Rect accessibilityClip = accessibility != null ? new Rect(x, y, x + width, y + tableHeight) : null;
+      if (accessibility != null && maxScrollX > 0) {
+        int forward = AccessibilityNodeInfoCompat.ACTION_SCROLL_FORWARD;
+        int backward = AccessibilityNodeInfoCompat.ACTION_SCROLL_BACKWARD;
+        accessibility.add(table, Lang.getString(R.string.vg_A11yTable), accessibilityClip, MessageContentAccessibility.NO_CHECK_STATE,
+          scrollX < maxScrollX ? forward : 0, scrollX < maxScrollX ? liveAccessibilityAction(() -> scrollForAccessibility(view, 1)) : null,
+          scrollX > 0 ? backward : 0, scrollX > 0 ? liveAccessibilityAction(() -> scrollForAccessibility(view, -1)) : null);
+      }
       int saveCount = c.save();
       c.clipRect(x, y, x + width, y + height);
       for (int rowIndex = 0; rowIndex < cells.length; rowIndex++) {
@@ -1707,6 +1773,9 @@ public class TGMessageRich extends TGMessage implements MediaWrapper.OnClickList
               }
             }
             cell.text.draw(c, textX, textY, null, 1f, textMediaReceiver);
+            if (accessibilityClip != null) {
+              addTextActions(view, cell.text, accessibilityClip);
+            }
           }
         }
       }
@@ -1764,6 +1833,16 @@ public class TGMessageRich extends TGMessage implements MediaWrapper.OnClickList
     @Override
     void draw (MessageView view, Canvas c, int x, int y, ComplexReceiver receiver, ComplexReceiver textMediaReceiver) {
       mosaic.draw(view, c, x, y, receiver, false);
+      MessageContentAccessibility accessibility = view.getContentAccessibility();
+      if (accessibility != null) {
+        mosaic.collectAccessibility((media, bounds) -> accessibility.add(media,
+          Lang.getString(media.getVideo() != null ? R.string.Video : media.getAnimation() != null ? R.string.Gif : R.string.Photo),
+          bounds, MessageContentAccessibility.NO_CHECK_STATE, liveAccessibilityAction(() -> {
+            if (canInteract(mosaic)) {
+              media.getFileProgress().performClick(view, bounds.centerX(), bounds.centerY());
+            }
+          }), null));
+      }
     }
   }
 
@@ -1787,6 +1866,17 @@ public class TGMessageRich extends TGMessage implements MediaWrapper.OnClickList
     void draw (MessageView view, Canvas c, int x, int y, ComplexReceiver receiver, ComplexReceiver textMediaReceiver) {
       long key = FILE_KEY_OFFSET + index;
       component.draw(view, c, x, y, receiver.getPreviewReceiver(key), receiver.getImageReceiver(key), getContentBackgroundColor(), getContentReplaceColor(), 1f, 0f);
+      MessageContentAccessibility accessibility = view.getContentAccessibility();
+      if (accessibility != null) {
+        accessibility.add(component, Lang.getString(R.string.File), new Rect(x, y, x + width, y + height),
+          MessageContentAccessibility.NO_CHECK_STATE, liveAccessibilityAction(() -> {
+            if (canInteract(this)) {
+              if (component.getFileProgress().performClick(view)) {
+                performClickSoundFeedback();
+              }
+            }
+          }), null);
+      }
     }
   }
 
@@ -1812,6 +1902,15 @@ public class TGMessageRich extends TGMessage implements MediaWrapper.OnClickList
     @Override
     void draw (MessageView view, Canvas c, int x, int y, ComplexReceiver receiver, ComplexReceiver textMediaReceiver) {
       keyboard.draw(view, c, x, y);
+      MessageContentAccessibility accessibility = view.getContentAccessibility();
+      if (accessibility != null) {
+        keyboard.collectAccessibility((button, label, bounds) -> accessibility.add(button, label, bounds,
+          MessageContentAccessibility.NO_CHECK_STATE, liveAccessibilityAction(() -> {
+            if (canInteract(this)) {
+              button.performAccessibilityClick(view);
+            }
+          }), null));
+      }
     }
   }
 

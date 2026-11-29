@@ -388,6 +388,33 @@ public class TGInlineKeyboard {
     }
   }
 
+  interface AccessibilityButtonConsumer {
+    void accept (Button button, String label, Rect bounds);
+  }
+
+  void collectAccessibility (AccessibilityButtonConsumer out) {
+    if (keyboard == null) {
+      return;
+    }
+    int i = 0, y = lastStartY;
+    int spacing = getButtonSpacing(), height = getButtonHeight();
+    for (TdApi.InlineKeyboardButton[] row : keyboard.rows) {
+      if (row.length == 0) {
+        y += height + spacing;
+        continue;
+      }
+      int x = lastStartX, width = (maxWidth - spacing * (row.length - 1)) / row.length;
+      for (TdApi.InlineKeyboardButton button : row) {
+        Button target = buttons.get(i++);
+        if (target.canPerformAccessibilityClick()) {
+          out.accept(target, button.text, new Rect(x, y, x + width, y + height));
+        }
+        x += width + spacing;
+      }
+      y += height + spacing;
+    }
+  }
+
   // Touch events
 
   private int activeIndex = -1;
@@ -1338,6 +1365,16 @@ public class TGInlineKeyboard {
 
     public void showTooltip (View view, CharSequence text) {
       tooltipBuilder(view).show(parent.tdlib(), text).hideDelayed();
+    }
+
+    private boolean canPerformAccessibilityClick () {
+      return type != null && type.getConstructor() != TdApi.InlineKeyboardButtonTypeDisabled.CONSTRUCTOR;
+    }
+
+    void performAccessibilityClick (View view) {
+      if (canPerformAccessibilityClick()) {
+        performAction(view, true);
+      }
     }
 
     private void performAction (View view, boolean needVerify) {

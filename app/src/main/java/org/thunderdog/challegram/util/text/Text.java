@@ -4393,6 +4393,65 @@ public class Text implements Runnable, Emoji.CountLimiter, CounterTextPart, List
 
   private ViewProvider viewProvider;
 
+  public interface AccessibilityPartConsumer {
+    void accept (Object key, CharSequence label, Rect bounds, Runnable click);
+  }
+
+  /** Coordinates are those of the immediately preceding draw, including RTL and table offsets. */
+  public void collectAccessibilityParts (View view, @Nullable ClickCallback callback, @Nullable Rect clip, AccessibilityPartConsumer out) {
+    if ((textFlags & FLAG_NO_CLICKABLE) != 0) {
+      return;
+    }
+    for (int i = 0; i < parts.size(); i++) {
+      TextPart part = parts.get(i);
+      if (isCodeBlock(part.getEntity()) || isUnderFade(i)) {
+        continue;
+      }
+      boolean isSpoiler = needRevealSpoiler(part);
+      TextEntity entity = part.getClickableEntity();
+      if (!isSpoiler && entity == null) {
+        continue;
+      }
+      int x = getPartX(part, lastStartX, lastEndX, lastEndXBottomPadding);
+      int y = lastStartY + part.getY() + getPartVerticalOffset(part);
+      Rect bounds = new Rect(x, y, x + (int) Math.ceil(part.getWidth()), y + getPartHeight(part));
+      if (clip != null && !bounds.intersect(clip)) {
+        continue;
+      }
+      CharSequence label = isSpoiler ? Lang.getString(R.string.vg_A11yRevealSpoiler) : part.getLinePart();
+      out.accept(part, label, bounds, () -> {
+        if (isSpoiler) {
+          if (needRevealSpoiler(part)) {
+            startSpoilerReveal(bounds.centerX(), bounds.centerY() - lastStartY);
+          }
+        } else if (!needRevealSpoiler(part) && performPartClick(view, callback, part)) {
+          ViewUtils.onClick(view);
+        }
+      });
+    }
+  }
+
+  public boolean hasUnrevealedSpoilers () {
+    for (TextPart part : parts) {
+      if (needRevealSpoiler(part)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private boolean performPartClick (View view, @Nullable ClickCallback callback, TextPart part) {
+    TextEntity entity = part.getClickableEntity();
+    if (clickListener != null) {
+      return clickListener.onClick(view, this, part, entity != null ? entity.openParameters(view, this, part, false) : new TdlibUi.UrlOpenParameters().tooltip(part.newTooltipBuilder(view)));
+    }
+    if (entity != null) {
+      entity.performClick(view, this, part, callback, false);
+      return true;
+    }
+    return false;
+  }
+
   private static class PressHighlight {
     public final int causePartIndex;
     public final int startPartIndex, endPartIndex;
@@ -4694,14 +4753,7 @@ public class Text implements Runnable, Emoji.CountLimiter, CounterTextPart, List
             ViewUtils.onClick(view);
             return true;
           }
-          TextEntity entity = part.getClickableEntity();
-          boolean done = false;
-          if (clickListener != null) {
-            done = clickListener.onClick(view, this, part, entity != null ? entity.openParameters(view, this, part, false) : new TdlibUi.UrlOpenParameters().tooltip(part.newTooltipBuilder(view)));
-          } else if (entity != null) {
-            entity.performClick(view, this, part, callback, false);
-            done = true;
-          }
+          boolean done = performPartClick(view, callback, part);
           cancelTouch();
           if (done) {
             ViewUtils.onClick(view);

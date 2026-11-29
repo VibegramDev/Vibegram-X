@@ -18,15 +18,18 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.os.Build;
 import android.view.HapticFeedbackConstants;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.ViewParent;
+import android.view.accessibility.AccessibilityManager;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.view.ViewCompat;
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.drinkless.tdlib.TdApi;
@@ -39,6 +42,7 @@ import org.thunderdog.challegram.data.TGMessage;
 import org.thunderdog.challegram.data.TGMessageBotInfo;
 import org.thunderdog.challegram.data.TGMessageChecklist;
 import org.thunderdog.challegram.data.TGMessageLocation;
+import org.thunderdog.challegram.data.TGMessageRich;
 import org.thunderdog.challegram.data.TGMessageSticker;
 import org.thunderdog.challegram.data.TGMessageText;
 import org.thunderdog.challegram.data.TGWebPage;
@@ -303,6 +307,12 @@ public class MessageView extends SparseDrawableView implements Destroyable, Draw
   }
 
   public void setMessage (TGMessage message) {
+    if (contentAccessibility != null && this.msg != message) {
+      contentAccessibility.clear();
+      if (!(message instanceof TGMessageChecklist) && !(message instanceof TGMessageRich)) {
+        detachContentAccessibility();
+      }
+    }
     int desiredHeight = message.getHeight();
     int currentHeight = getCurrentHeight();
 
@@ -441,7 +451,83 @@ public class MessageView extends SparseDrawableView implements Destroyable, Draw
 
   @Override
   public void onDraw (Canvas c) {
-    msg.draw(this, c, avatarReceiver, replyReceiver, replyTextMediaReceiver, previewReceiver, contentReceiver, gifReceiver, complexReceiver);
+    MessageContentAccessibility accessibility = null;
+    if (msg instanceof TGMessageChecklist || msg instanceof TGMessageRich) {
+      AccessibilityManager manager = (AccessibilityManager) getContext().getSystemService(Context.ACCESSIBILITY_SERVICE);
+      if (manager != null && manager.isEnabled()) {
+        if (!contentAccessibilityInstalled) {
+          wasFocusableBeforeContentAccessibility = isFocusable();
+          importanceBeforeContentAccessibility = ViewCompat.getImportantForAccessibility(this);
+          if (contentAccessibility == null) {
+            contentAccessibility = new MessageContentAccessibility(this);
+          } else {
+            setFocusable(true);
+            if (importanceBeforeContentAccessibility == ViewCompat.IMPORTANT_FOR_ACCESSIBILITY_AUTO) {
+              ViewCompat.setImportantForAccessibility(this, ViewCompat.IMPORTANT_FOR_ACCESSIBILITY_YES);
+            }
+          }
+          ViewCompat.setAccessibilityDelegate(this, contentAccessibility);
+          contentAccessibilityInstalled = true;
+        }
+        accessibility = contentAccessibility;
+        accessibility.begin();
+      } else if (contentAccessibility != null) {
+        contentAccessibility.clear();
+        detachContentAccessibility();
+      }
+    }
+    try {
+      msg.draw(this, c, avatarReceiver, replyReceiver, replyTextMediaReceiver, previewReceiver, contentReceiver, gifReceiver, complexReceiver);
+    } finally {
+      if (accessibility != null) {
+        accessibility.end();
+      }
+    }
+  }
+
+  private @Nullable MessageContentAccessibility contentAccessibility;
+  private boolean contentAccessibilityInstalled;
+  private boolean wasFocusableBeforeContentAccessibility;
+  private int importanceBeforeContentAccessibility;
+
+  private void detachContentAccessibility () {
+    if (contentAccessibilityInstalled) {
+      contentAccessibilityInstalled = false;
+      ViewCompat.setAccessibilityDelegate(this, null);
+      setFocusable(wasFocusableBeforeContentAccessibility);
+      ViewCompat.setImportantForAccessibility(this, importanceBeforeContentAccessibility);
+    }
+  }
+
+  public @Nullable MessageContentAccessibility getContentAccessibility () {
+    return contentAccessibility != null && contentAccessibility.isCollecting() ? contentAccessibility : null;
+  }
+
+  boolean canPerformContentAccessibilityAction () {
+    if (msg == null || !msg.allowInteraction() || msg.hasTextSelection()) {
+      return false;
+    }
+    MessagesController c = msg.messagesController();
+    return !c.isDestroyed() && !c.inSelectMode() && !c.isEditingMessage() && !c.isInForceTouchMode() &&
+      !c.inPreviewMode() && !UI.getContext(getContext()).getRecordAudioVideoController().isOpen();
+  }
+
+  @Override
+  public boolean dispatchHoverEvent (MotionEvent event) {
+    return (contentAccessibilityInstalled && contentAccessibility.dispatchHoverEvent(event)) || super.dispatchHoverEvent(event);
+  }
+
+  @Override
+  public boolean dispatchKeyEvent (KeyEvent event) {
+    return (contentAccessibilityInstalled && contentAccessibility.dispatchKeyEvent(event)) || super.dispatchKeyEvent(event);
+  }
+
+  @Override
+  protected void onFocusChanged (boolean gainFocus, int direction, @Nullable android.graphics.Rect previouslyFocusedRect) {
+    super.onFocusChanged(gainFocus, direction, previouslyFocusedRect);
+    if (contentAccessibilityInstalled) {
+      contentAccessibility.onFocusChanged(gainFocus, direction, previouslyFocusedRect);
+    }
   }
 
   public AvatarReceiver getAvatarReceiver () {
@@ -557,6 +643,9 @@ public class MessageView extends SparseDrawableView implements Destroyable, Draw
   }
 
   public void onDetachedFromRecyclerView () {
+    if (contentAccessibility != null) {
+      contentAccessibility.clear();
+    }
     if (isAttached) {
       isAttached = false;
       avatarReceiver.detach();
