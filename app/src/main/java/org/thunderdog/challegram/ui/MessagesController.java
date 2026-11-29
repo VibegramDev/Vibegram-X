@@ -199,6 +199,7 @@ import org.thunderdog.challegram.support.ViewSupport;
 import org.thunderdog.challegram.telegram.ChatListener;
 import org.thunderdog.challegram.telegram.DateChangeListener;
 import org.thunderdog.challegram.telegram.ForumTopicState;
+import org.thunderdog.challegram.telegram.ForumTopicPermissions;
 import org.thunderdog.challegram.telegram.EmojiMediaType;
 import org.thunderdog.challegram.telegram.GlobalAccountListener;
 import org.thunderdog.challegram.telegram.ListManager;
@@ -2238,6 +2239,11 @@ public class MessagesController extends ViewController<MessagesController.Argume
     return getChatId() == chatId && ((this.messageThread == null && threadInfo == null) || (this.messageThread != null && this.messageThread.equals(threadInfo))) && areScheduledOnly == areScheduledOnly();
   }
 
+  /** Forum and direct messages topic tabs have no {@link ThreadInfo}, so their topic tells them apart. */
+  public boolean compareChat (long chatId, @Nullable ThreadInfo threadInfo, @Nullable TdApi.MessageTopic topicId, boolean areScheduledOnly) {
+    return compareChat(chatId, threadInfo, areScheduledOnly) && (threadInfo != null || Td.equalsTo(messageTopicId, topicId));
+  }
+
   public boolean isChannel () {
     return tdlib.isChannel(getChatId());
   }
@@ -2732,6 +2738,10 @@ public class MessagesController extends ViewController<MessagesController.Argume
     if (topicTabs != null && topicTabs.onMoreItemPressed(id)) {
       return;
     }
+    if (id == R.id.btn_topicActions) {
+      showStandaloneForumTopicActions();
+      return;
+    }
     if (tdlib.ui().processLeaveButton(this, null, getChatId(), id, null)) {
       return;
     }
@@ -2758,7 +2768,7 @@ public class MessagesController extends ViewController<MessagesController.Argume
     } else if (id == R.id.btn_viewAsTopics) {
       if (tdlib.isBotForum(chat.id)) {
         // Chats with bots have no such setting: they always open as topics
-        openTopicsInstead(tdlib.settings().isForumViewTabs(chat.id, true));
+        openTopicsInstead(tdlib.settings().isForumViewTabs(chat.id));
         return;
       }
       // Set viewAsTopics to true and open forum topics view
@@ -2766,7 +2776,7 @@ public class MessagesController extends ViewController<MessagesController.Argume
         if (result.getConstructor() == TdApi.Ok.CONSTRUCTOR) {
           tdlib.ui().post(() -> {
             // Navigate directly to forum controller (don't use openChat - chat object not updated yet)
-            openTopicsInstead(tdlib.settings().isForumViewTabs(chat.id, false));
+            openTopicsInstead(tdlib.settings().isForumViewTabs(chat.id));
           });
         }
       });
@@ -2979,8 +2989,8 @@ public class MessagesController extends ViewController<MessagesController.Argume
       this.chat = chat;
       this.messageThread = messageThread;
       this.messageTopicId = messageTopicId;
-      this.highlightMode = MessagesManager.getAnchorHighlightMode(tdlib.id(), chat, messageThread);
-      this.highlightMessageId = MessagesManager.getAnchorMessageId(tdlib.id(), chat, messageThread, highlightMode);
+      this.highlightMode = MessagesManager.getAnchorHighlightMode(tdlib.id(), chat, messageThread, messageTopicId);
+      this.highlightMessageId = MessagesManager.getAnchorMessageId(tdlib.id(), chat, messageThread, messageTopicId, highlightMode);
       this.searchFilter = filter;
 
       this.inPreviewMode = false;
@@ -3153,6 +3163,7 @@ public class MessagesController extends ViewController<MessagesController.Argume
   private ThreadInfo messageThread;
   private TdApi.MessageTopic messageTopicId;
   private TdApi.ForumTopic forumTopic;
+  private TdApi.ForumTopicInfo forumInfoWhileLoading;
   /** Topics as tabs above or beside the chat. */
   private @Nullable ChatTopicTabs topicTabs;
   /** Opened in place of another tab: fades in instead of sliding. */
@@ -3202,6 +3213,7 @@ public class MessagesController extends ViewController<MessagesController.Argume
     this.messageThread = args.messageThread;
     this.messageTopicId = args.messageTopicId;
     this.forumTopic = args.forumTopic;
+    this.forumInfoWhileLoading = null;
     if (topicTabs != null) {
       topicTabs.destroy();
       topicTabs = null;
@@ -3381,23 +3393,15 @@ public class MessagesController extends ViewController<MessagesController.Argume
       headerCell.setCallback(areScheduled ? null : this);
     }
 
-    // Load forum topic if we have a messageTopicId but no forumTopic
-    // This happens when opening a message via link in a forum
-    if (forumTopic == null && messageTopicId != null &&
-        messageTopicId.getConstructor() == TdApi.MessageTopicForum.CONSTRUCTOR) {
-      long forumTopicId = ((TdApi.MessageTopicForum) messageTopicId).forumTopicId;
-      tdlib.client().send(new TdApi.GetForumTopic(chat.id, (int) forumTopicId), result -> {
-        if (result.getConstructor() == TdApi.ForumTopic.CONSTRUCTOR) {
-          runOnUiThreadOptional(() -> {
-            forumTopic = (TdApi.ForumTopic) result;
-            // Update header with loaded topic
-            TdApi.Chat hChat = messageThread != null ? tdlib.chatSync(messageThread.getContextChatId()) : null;
-            headerCell.setChat(tdlib, hChat != null ? hChat : chat, messageThread, forumTopic);
-            // Update unread counts
-            updateCounters(true);
-          });
+    // For deep links, load metadata without changing which topic the screen is bound to.
+    if (forumTopic == null && chat != null && messageTopicId instanceof TdApi.MessageTopicForum) {
+      long chatId = chat.id;
+      int topicId = ((TdApi.MessageTopicForum) messageTopicId).forumTopicId;
+      tdlib.topics().refreshTopic(chatId, topicId, result -> runOnUiThreadOptional(() -> {
+        if (result != null && forumTopic == null && isCurrentForumTopic(chatId, topicId)) {
+          applyLoadedForumTopic(result);
         }
-      });
+      }));
     }
 
     TdApi.Chat headerChat = messageThread != null ? tdlib.chatSync(messageThread.getContextChatId()) : null;
@@ -3600,15 +3604,15 @@ public class MessagesController extends ViewController<MessagesController.Argume
   }
 
   private void scrollToUnreadOrStartMessage () {
-    int anchorMode = MessagesManager.getAnchorHighlightMode(tdlib.id(), chat, messageThread);
+    int anchorMode = MessagesManager.getAnchorHighlightMode(tdlib.id(), chat, messageThread, messageTopicId);
     if (!manager.hasReturnMessage()) {
       if (!inPreviewMode && !isInForceTouchMode() && anchorMode == MessagesManager.HIGHLIGHT_MODE_UNREAD) {
-        MessageId messageId = MessagesManager.getAnchorMessageId(tdlib.id(), chat, messageThread, anchorMode);
+        MessageId messageId = MessagesManager.getAnchorMessageId(tdlib.id(), chat, messageThread, messageTopicId, anchorMode);
         manager.highlightMessage(messageId, MessagesManager.HIGHLIGHT_MODE_UNREAD_NEXT, null, true);
         return;
       }
       if (chat != null && MessagesManager.canGoUnread(chat, messageThread)) {
-        MessageId messageId = MessagesManager.getAnchorMessageId(tdlib.id(), chat, messageThread, MessagesManager.HIGHLIGHT_MODE_UNREAD);
+        MessageId messageId = MessagesManager.getAnchorMessageId(tdlib.id(), chat, messageThread, messageTopicId, MessagesManager.HIGHLIGHT_MODE_UNREAD);
         int firstUnreadIndex = manager.indexOfFirstUnreadMessage();
         TGMessage bottom = manager.findBottomMessage();
         MessageId bottomMessageId = bottom != null ? bottom.toMessageId() : null;
@@ -3865,6 +3869,8 @@ public class MessagesController extends ViewController<MessagesController.Argume
         } else {
           showActionDeleteChatButton();
         }
+      } else if (isTopicClosedForUser()) {
+        showActionButton(Lang.getString(R.string.TopicWasClosed), ACTION_EMPTY, false);
       } else if (tdlib.isBotChat(chat) && (chat.lastMessage == null || botStartArgument != null)) {
         showActionBotButton();
       } else {
@@ -5198,6 +5204,13 @@ public class MessagesController extends ViewController<MessagesController.Argume
     if (!manager.isTotallyEmpty() && (Config.USE_SECRET_SEARCH || !isSecretChat()) && !messagesHidden) {
       ids.append(R.id.btn_search);
       strings.append(R.string.Search);
+    }
+
+    if (messageTopicId instanceof TdApi.MessageTopicForum) {
+      ids.append(R.id.btn_topicActions);
+      strings.append(R.string.vg_TopicActions);
+      showMore(ids.get(), strings.get());
+      return;
     }
 
     if ((!tdlib.isChannel(chat.id) || (status != null && !TD.isLeft(status))) && !tdlib.isSelfChat(chat.id)) {
@@ -8322,31 +8335,10 @@ public class MessagesController extends ViewController<MessagesController.Argume
 
   private int inputBlockFlags;
 
-  /**
-   * Check if the current user can manage forum topics.
-   */
-  private boolean canManageTopics () {
-    if (chat == null) return false;
-    TdApi.ChatMemberStatus status = tdlib.chatStatus(chat.id);
-    if (status == null) return false;
-    switch (status.getConstructor()) {
-      case TdApi.ChatMemberStatusCreator.CONSTRUCTOR:
-        return true;
-      case TdApi.ChatMemberStatusAdministrator.CONSTRUCTOR:
-        return ((TdApi.ChatMemberStatusAdministrator) status).rights.canManageTopics;
-      default:
-        return false;
-    }
-  }
-
-  /**
-   * Check if the topic is closed and the user cannot send messages to it.
-   */
   private boolean isTopicClosedForUser () {
-    if (forumTopic == null || forumTopic.info == null) return false;
-    if (!forumTopic.info.isClosed) return false;
-    // Admins with canManageTopics permission can still send to closed topics
-    return !canManageTopics();
+    if (forumTopic == null || !forumTopic.info.isClosed || chat == null) return false;
+    return forumTopic.info.isHidden ||
+      !ForumTopicPermissions.canClose(tdlib.isBotForum(chat.id), tdlib.chatStatus(chat.id), forumTopic.info);
   }
 
   private boolean setInputBlockFlags (int flags) {
@@ -13256,10 +13248,66 @@ public class MessagesController extends ViewController<MessagesController.Argume
     });
   }
 
+  private boolean isCurrentForumTopic (long chatId, int topicId) {
+    return !isDestroyed() && getChatId() == chatId && messageTopicId instanceof TdApi.MessageTopicForum &&
+      ((TdApi.MessageTopicForum) messageTopicId).forumTopicId == topicId;
+  }
+
+  private void applyForumTopicState (TdApi.ForumTopic topic) {
+    boolean wasClosedForUser = isTopicClosedForUser();
+    forumTopic = topic;
+    if (headerCell != null) {
+      TdApi.Chat headerChat = messageThread != null ? tdlib.chatSync(messageThread.getContextChatId()) : null;
+      headerCell.setChat(tdlib, headerChat != null ? headerChat : chat, messageThread, topic);
+    }
+    if (inputView != null && wasClosedForUser != isTopicClosedForUser()) {
+      updateBottomBar(true);
+    }
+    updateCounters(true);
+  }
+
+  private void showStandaloneForumTopicActions () {
+    if (!(messageTopicId instanceof TdApi.MessageTopicForum) || chat == null) return;
+    long chatId = chat.id;
+    int topicId = ((TdApi.MessageTopicForum) messageTopicId).forumTopicId;
+    if (forumTopic == null) {
+      tdlib.topics().refreshTopic(chatId, topicId, result -> runOnUiThreadOptional(() -> {
+        if (!isFocused() || !isCurrentForumTopic(chatId, topicId)) return;
+        if (result != null && forumTopic == null) applyLoadedForumTopic(result);
+        if (forumTopic != null) showStandaloneForumTopicActions();
+        else UI.showToast(R.string.vg_RetryLoadingTopics, Toast.LENGTH_SHORT);
+      }));
+      return;
+    }
+    ForumTopicActions.show(this, tdlib.topics().list(chatId), forumTopic, null, deleted -> {
+      if (isFocused() && isCurrentForumTopic(chatId, topicId)) navigateBack();
+    });
+  }
+
+  private void applyLoadedForumTopic (TdApi.ForumTopic topic) {
+    if (forumInfoWhileLoading != null) {
+      topic = ForumTopicState.withInfo(topic, forumInfoWhileLoading);
+      forumInfoWhileLoading = null;
+    }
+    applyForumTopicState(topic);
+  }
+
+  @Override
+  public void onForumTopicInfoChanged (TdApi.ForumTopicInfo info) {
+    runOnUiThreadOptional(() -> {
+      if (!isCurrentForumTopic(info.chatId, info.forumTopicId)) return;
+      if (forumTopic != null) {
+        applyForumTopicState(ForumTopicState.withInfo(forumTopic, info));
+      } else {
+        forumInfoWhileLoading = info;
+      }
+    });
+  }
+
   @Override
   public void onForumTopicUpdated (TdApi.UpdateForumTopic update) {
     tdlib.ui().post(() -> {
-      if (forumTopic == null || getChatId() != update.chatId || forumTopic.info.forumTopicId != update.forumTopicId) {
+      if (forumTopic == null || !isCurrentForumTopic(update.chatId, update.forumTopicId)) {
         return;
       }
       long oldLastReadInboxMessageId = forumTopic.lastReadInboxMessageId;
@@ -13271,11 +13319,10 @@ public class MessagesController extends ViewController<MessagesController.Argume
       }
       if (update.lastReadInboxMessageId > oldLastReadInboxMessageId && forumTopic.unreadCount > 0) {
         final TdApi.ForumTopic requestedTopic = forumTopic;
-        tdlib.client().send(new TdApi.GetForumTopic(update.chatId, update.forumTopicId), result -> {
-          if (!(result instanceof TdApi.ForumTopic)) {
+        tdlib.topics().refreshTopic(update.chatId, update.forumTopicId, fresh -> {
+          if (fresh == null) {
             return;
           }
-          TdApi.ForumTopic fresh = (TdApi.ForumTopic) result;
           tdlib.ui().post(() -> {
             if (!isDestroyed() && forumTopic != null && getChatId() == update.chatId &&
                 forumTopic.info.forumTopicId == update.forumTopicId &&
@@ -13332,8 +13379,9 @@ public class MessagesController extends ViewController<MessagesController.Argume
   @Override
   public void onChatDraftMessageChanged (final long chatId, final @Nullable TdApi.DraftMessage draftMessage) {
     runOnUiThreadOptional(() -> {
-      if (getChatId() == chatId && inputView != null && !inputView.textChangedSinceChatOpened() && !isSecretChat() && messageThread == null) {
-        // Applying server chat draft changes only if text wasn't changed while chat was open
+      if (getChatId() == chatId && inputView != null && !inputView.textChangedSinceChatOpened() && !isSecretChat() && messageThread == null && messageTopicId == null) {
+        // Applying server chat draft changes only if text wasn't changed while chat was open;
+        // a topic screen has its own draft
         updateDraftMessage(chatId, draftMessage);
       }
     });

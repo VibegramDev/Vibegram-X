@@ -1373,6 +1373,7 @@ public class EmojiStatusListController extends ViewController<EmojiLayout> imple
 
   @Override
   public void buildMenuStickerPreview (ArrayList<StickerPreviewView.MenuItem> menuItems, @NonNull TGStickerObj sticker) {
+    if (getArguments() != null && getArguments().isTopicIconPicker()) return;
     menuItems.add(new StickerPreviewView.MenuItem(StickerPreviewView.MenuItem.MENU_ITEM_TEXT,
       Lang.getString(R.string.SetEmojiAsStatus), R.id.btn_setEmojiStatus, ColorId.textNeutral));
 
@@ -1382,7 +1383,7 @@ public class EmojiStatusListController extends ViewController<EmojiLayout> imple
 
   @Override
   public void onMenuStickerPreviewClick (View v, ViewController<?> context, @NonNull TGStickerObj sticker, @Nullable StickerSmallView stickerSmallView) {
-    if (stickerSmallView == null) {
+    if (stickerSmallView == null || (getArguments() != null && getArguments().isTopicIconPicker())) {
       return;
     }
 

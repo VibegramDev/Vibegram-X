@@ -37,6 +37,7 @@ import org.thunderdog.challegram.navigation.ViewPagerTopView;
 import org.thunderdog.challegram.support.RippleSupport;
 import org.thunderdog.challegram.support.ViewSupport;
 import org.thunderdog.challegram.telegram.ForumTopicList;
+import org.thunderdog.challegram.telegram.ForumTopicPermissions;
 import org.thunderdog.challegram.telegram.Tdlib;
 import org.thunderdog.challegram.telegram.TdlibCache;
 import org.thunderdog.challegram.telegram.TdlibSettingsManager;
@@ -104,7 +105,7 @@ public class ForumTopicTabs implements ChatTopicTabs, TdlibCache.SupergroupDataC
     this.chatId = chat.id;
     this.forumTopicId = forumTopicId;
     this.isBotForum = tdlib.isBotForum(chatId);
-    this.isSideTabs = tdlib.settings().getForumViewPreference(chatId) == TdlibSettingsManager.FORUM_VIEW_SIDE_TABS;
+    this.isSideTabs = tdlib.settings().getForumView(chatId) == TdlibSettingsManager.FORUM_VIEW_SIDE_TABS;
     TdApi.Supergroup supergroup = tdlib.chatToSupergroup(chatId);
     if (supergroup != null) {
       knownIsForum = supergroup.isForum;
@@ -170,7 +171,17 @@ public class ForumTopicTabs implements ChatTopicTabs, TdlibCache.SupergroupDataC
   @Override
   public View wrapContent (View content) {
     Context context = owner.context();
-    sideTabs = new TopicSideTabsView(context, this::openTab);
+    sideTabs = new TopicSideTabsView(context, new TopicSideTabsView.Listener() {
+      @Override
+      public void onTabClick (int position) {
+        openTab(position);
+      }
+
+      @Override
+      public boolean onTabLongClick (int position) {
+        return onPagerItemLongClick(position);
+      }
+    });
     sideTabs.setTabs(buildSideTabs());
     sideTabs.setSelectedId(forumTopicId);
 
@@ -257,8 +268,8 @@ public class ForumTopicTabs implements ChatTopicTabs, TdlibCache.SupergroupDataC
 
   private List<ViewPagerTopView.Item> buildTopItems () {
     List<ViewPagerTopView.Item> items = new ArrayList<>(1 + topics.size());
-    if (isBotForum) {
-      // As in the official app, the whole chat of a bot is the tab where new topics start
+    if (canCreateBotTopics()) {
+      // Only bots that let the user create topics have a new-topic tab.
       items.add(new ViewPagerTopView.Item(R.drawable.baseline_add_comment_24).setAccessibilityLabel(Lang.getString(R.string.NewTopic)));
     } else {
       items.add(new ViewPagerTopView.Item(Lang.getString(R.string.DirectMessagesAll)));
@@ -290,7 +301,7 @@ public class ForumTopicTabs implements ChatTopicTabs, TdlibCache.SupergroupDataC
 
   private List<TopicSideTabsView.Tab> buildSideTabs () {
     List<TopicSideTabsView.Tab> tabs = new ArrayList<>(1 + topics.size());
-    if (isBotForum) {
+    if (canCreateBotTopics()) {
       tabs.add(new TopicSideTabsView.Tab(0, Lang.getString(R.string.NewTopic), null, null, null, 0, 0, R.drawable.baseline_add_comment_24, null, ""));
     } else {
       String all = Lang.getString(R.string.DirectMessagesAll);
@@ -365,6 +376,30 @@ public class ForumTopicTabs implements ChatTopicTabs, TdlibCache.SupergroupDataC
     openTab(index);
   }
 
+  @Override
+  public boolean onPagerItemLongClick (int position) {
+    if (!isActive() || position <= 0 || position > topics.size()) return false;
+    showTopicActions(topics.get(position - 1));
+    return true;
+  }
+
+  private void showTopicActions (TdApi.ForumTopic topic) {
+    ForumTopicActions.show(owner, topicList, topic, hasMultiplePinnedTopics() ? this::openReorderList : null, deleted -> {
+      if (deleted.info.forumTopicId == forumTopicId) openTopic(null, 0);
+    });
+  }
+
+  private boolean hasMultiplePinnedTopics () {
+    return topics.size() >= 2 && topics.get(0).isPinned && topics.get(1).isPinned;
+  }
+
+  private void openReorderList () {
+    ForumTopicsController list = new ForumTopicsController(owner.context(), tdlib);
+    list.setArguments(new ForumTopicsController.Arguments(chat));
+    list.addOneShotFocusListener(list::beginPinnedReorder);
+    owner.navigateTo(list);
+  }
+
   private void openTab (int position) {
     if (position == 0) {
       openTopic(null, 0);
@@ -383,6 +418,7 @@ public class ForumTopicTabs implements ChatTopicTabs, TdlibCache.SupergroupDataC
     }
     MessagesController c = newController(owner, chat, topic, forumTopicId);
     c.setOpenedAsTab();
+    c.addOneShotFocusListener(() -> tdlib.settings().setLastForumTopic(chatId, forumTopicId));
     if (replaceOwner(c)) {
       isSwitching = true;
       int position = forumTopicId == 0 ? 0 : 1 + indexOfTopic(forumTopicId);
@@ -458,17 +494,25 @@ public class ForumTopicTabs implements ChatTopicTabs, TdlibCache.SupergroupDataC
       if (ChatId.toSupergroupId(chatId) != supergroup.id || !isActive()) {
         return;
       }
-      // The chat opens without the tabs only when forum mode is turned off. The layout set by the admins (hasForumTabs) is ignored: the user chooses it here.
+      // Do not replace an open history on layout-only updates. Resolve the layout on entry.
       boolean wasForum = knownIsForum;
       knownIsForum = supergroup.isForum;
       if (wasForum && !supergroup.isForum) {
-        openWithoutTabs();
+        if (owner.isFocused()) openDisabledForum();
+        else owner.addOneShotFocusListener(() -> UI.post(this::openDisabledForum));
       }
     });
   }
 
   @Override
   public void onSupergroupFullUpdated (long supergroupId, TdApi.SupergroupFullInfo newSupergroupFull) { }
+
+  private void openDisabledForum () {
+    if (!knownIsForum && isActive() && owner.isFocused() && owner.navigationController() != null &&
+        owner.navigationController().getCurrentStackItem() == owner) {
+      openWithoutTabs();
+    }
+  }
 
   private void openWithoutTabs () {
     MessagesController c = new MessagesController(owner.context(), tdlib);
@@ -520,35 +564,11 @@ public class ForumTopicTabs implements ChatTopicTabs, TdlibCache.SupergroupDataC
     icons.append(R.drawable.baseline_search_24);
     strings.append(R.string.Search);
 
-    boolean canManage = canManageTopics();
-    // Topics of chats with bots can't be closed, the rest is up to the user
-    boolean canEdit = canManage || canCreateBotTopics();
-
+    boolean canManage = ForumTopicPermissions.canManage(false, false, tdlib.chatStatus(chatId));
     if (topic != null) {
-      boolean isMuted = tdlib.forumTopicNeedsMuteIcon(chatId, topic);
-      ids.append(R.id.btn_notifications);
-      icons.append(isMuted ? R.drawable.baseline_notifications_off_24 : R.drawable.baseline_notifications_24);
-      strings.append(isMuted ? R.string.Unmute : R.string.Mute);
-
-      if (canManage) {
-        ids.append(topic.info.isClosed ? R.id.btn_reopenTopic : R.id.btn_closeTopic);
-        icons.append(R.drawable.baseline_lock_24);
-        strings.append(topic.info.isClosed ? R.string.ReopenTopic : R.string.CloseTopic);
-      }
-      if (canEdit) {
-        ids.append(topic.isPinned ? R.id.btn_unpinTopic : R.id.btn_pinTopic);
-        icons.append(topic.isPinned ? R.drawable.deproko_baseline_pin_undo_24 : R.drawable.deproko_baseline_pin_24);
-        strings.append(topic.isPinned ? R.string.UnpinTopic : R.string.PinTopic);
-
-        ids.append(R.id.btn_editTopic);
-        icons.append(R.drawable.baseline_edit_24);
-        strings.append(R.string.EditTopic);
-      }
-      if (canCreateBotTopics()) {
-        ids.append(R.id.btn_deleteTopic);
-        icons.append(R.drawable.baseline_delete_24);
-        strings.append(R.string.DeleteTopic);
-      }
+      ids.append(R.id.btn_topicActions);
+      icons.append(R.drawable.baseline_forum_24);
+      strings.append(R.string.vg_TopicActions);
     }
 
     if (canCreateTopics()) {
@@ -608,113 +628,30 @@ public class ForumTopicTabs implements ChatTopicTabs, TdlibCache.SupergroupDataC
           openWithoutTabs();
         }
       }));
-    } else if (topic != null && id == R.id.btn_notifications) {
-      tdlib.ui().showForumTopicMuteOptions(owner, topic, null);
-    } else if (topic != null && (id == R.id.btn_closeTopic || id == R.id.btn_reopenTopic)) {
-      tdlib.send(new TdApi.ToggleForumTopicIsClosed(chatId, topic.info.forumTopicId, id == R.id.btn_closeTopic), tdlib.typedOkHandler());
-    } else if (topic != null && (id == R.id.btn_pinTopic || id == R.id.btn_unpinTopic)) {
-      tdlib.send(new TdApi.ToggleForumTopicIsPinned(chatId, topic.info.forumTopicId, id == R.id.btn_pinTopic), tdlib.typedOkHandler());
-    } else if (topic != null && id == R.id.btn_editTopic) {
-      editTopic(topic);
-    } else if (topic != null && id == R.id.btn_deleteTopic) {
-      deleteTopic(topic);
+    } else if (topic != null && id == R.id.btn_topicActions) {
+      showTopicActions(topic);
     } else {
       return false;
     }
     return true;
   }
 
-  private void deleteTopic (TdApi.ForumTopic topic) {
-    owner.showConfirm(Lang.getStringBold(R.string.DeleteTopicConfirm, topic.info.name), Lang.getString(R.string.Delete), R.drawable.baseline_delete_24, ViewController.OptionColor.RED, () ->
-      tdlib.send(new TdApi.DeleteForumTopic(chatId, topic.info.forumTopicId), (ok, error) -> owner.runOnUiThreadOptional(() -> {
-        if (error != null) {
-          UI.showError(error);
-          return;
-        }
-        topicList.remove(topic.info.forumTopicId);
-        if (topic.info.forumTopicId == forumTopicId) {
-          openTopic(null, 0);
-        }
-      }))
-    );
-  }
-
-  private void editTopic (TdApi.ForumTopic topic) {
-    owner.openInputAlert(Lang.getString(R.string.EditTopic), Lang.getString(R.string.TopicNameHint), R.string.Done, R.string.Cancel, topic.info.name, (inputView, result) -> {
-      String name = result.trim();
-      if (name.isEmpty() || name.length() > 128) {
-        inputView.setInErrorState(true);
-        return false;
-      }
-      // The name follows updateForumTopicInfo
-      tdlib.send(new TdApi.EditForumTopic(chatId, topic.info.forumTopicId, name, false, 0), tdlib.typedOkHandler());
-      return true;
-    }, true);
-  }
-
   private void showCreateTopicDialog () {
-    owner.openInputAlert(Lang.getString(R.string.NewTopic), Lang.getString(R.string.TopicNameHint), R.string.Done, R.string.Cancel, null, (inputView, result) -> {
-      String name = result.trim();
-      if (name.isEmpty() || name.length() > 128) {
-        inputView.setInErrorState(true);
-        return false;
+    ForumTopicActions.create(owner, chat, info -> {
+      if (isActive()) {
+        TdApi.ForumTopic topic = new TdApi.ForumTopic();
+        topic.info = info;
+        topicList.requestTopic(info.forumTopicId);
+        openTopic(topic, info.forumTopicId);
       }
-      createTopic(name);
-      return true;
-    }, true);
+    });
   }
-
-  /** Colors allowed for topic icons by the server. */
-  private static final int[] TOPIC_COLORS = {0x6FB9F0, 0xFFD67E, 0xCB86DB, 0x8EEE98, 0xFF93B2, 0xFB6F5F};
-
-  private void createTopic (String name) {
-    int color = TOPIC_COLORS[(int) (Math.random() * TOPIC_COLORS.length)];
-    tdlib.send(new TdApi.CreateForumTopic(chatId, name, false, new TdApi.ForumTopicIcon(color, 0)), (info, error) -> owner.runOnUiThreadOptional(() -> {
-      if (error != null) {
-        UI.showError(error);
-      } else if (isActive()) {
-        // As in the official app, the new topic opens
-        selectTopic(info.forumTopicId);
-      }
-    }));
-  }
-
-  // Permissions
 
   private boolean canCreateBotTopics () {
     return isBotForum && tdlib.canManageBotForumTopics(chatId);
   }
 
   private boolean canCreateTopics () {
-    TdApi.ChatMemberStatus status = tdlib.chatStatus(chatId);
-    if (status == null) {
-      return false;
-    }
-    switch (status.getConstructor()) {
-      case TdApi.ChatMemberStatusCreator.CONSTRUCTOR:
-        return true;
-      case TdApi.ChatMemberStatusAdministrator.CONSTRUCTOR:
-        return ((TdApi.ChatMemberStatusAdministrator) status).rights.canManageTopics;
-      case TdApi.ChatMemberStatusMember.CONSTRUCTOR:
-      case TdApi.ChatMemberStatusRestricted.CONSTRUCTOR:
-        return chat.permissions != null && chat.permissions.canCreateTopics;
-      default:
-        return false;
-    }
-  }
-
-  private boolean canManageTopics () {
-    TdApi.ChatMemberStatus status = tdlib.chatStatus(chatId);
-    if (status == null) {
-      return false;
-    }
-    switch (status.getConstructor()) {
-      case TdApi.ChatMemberStatusCreator.CONSTRUCTOR:
-        return true;
-      case TdApi.ChatMemberStatusAdministrator.CONSTRUCTOR:
-        return ((TdApi.ChatMemberStatusAdministrator) status).rights.canManageTopics;
-      default:
-        return false;
-    }
+    return ForumTopicActions.canCreate(tdlib, chat);
   }
 }

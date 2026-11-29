@@ -15,11 +15,15 @@
 package org.thunderdog.challegram.ui;
 
 import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Rect;
+import android.util.SparseIntArray;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
-
+import android.widget.Toast;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.recyclerview.widget.DiffUtil;
@@ -33,29 +37,38 @@ import org.thunderdog.challegram.component.attach.CustomItemAnimator;
 import org.thunderdog.challegram.component.chat.ChatHeaderView;
 import org.thunderdog.challegram.component.chat.MessagesManager;
 import org.thunderdog.challegram.component.dialogs.ChatView;
-import org.thunderdog.challegram.data.TGChat;
 import org.thunderdog.challegram.core.Lang;
+import org.thunderdog.challegram.data.TGChat;
 import org.thunderdog.challegram.navigation.BackHeaderButton;
 import org.thunderdog.challegram.navigation.HeaderView;
 import org.thunderdog.challegram.navigation.Menu;
 import org.thunderdog.challegram.navigation.MoreDelegate;
+import org.thunderdog.challegram.navigation.SettingsWrapBuilder;
 import org.thunderdog.challegram.navigation.TelegramViewController;
 import org.thunderdog.challegram.support.ViewSupport;
-import tgx.td.ChatId;
+import org.thunderdog.challegram.telegram.ForumTopicList;
+import org.thunderdog.challegram.telegram.ForumTopicPermissions;
+import org.thunderdog.challegram.telegram.ForumTopicSearch;
 import org.thunderdog.challegram.telegram.Tdlib;
 import org.thunderdog.challegram.telegram.TdlibCache;
-import org.thunderdog.challegram.telegram.ForumTopicList;
 import org.thunderdog.challegram.telegram.TdlibSettingsManager;
 import org.thunderdog.challegram.telegram.TdlibUi;
 import org.thunderdog.challegram.theme.ColorId;
+import org.thunderdog.challegram.theme.Theme;
 import org.thunderdog.challegram.tool.Screen;
 import org.thunderdog.challegram.tool.UI;
 import org.thunderdog.challegram.tool.Views;
+import org.thunderdog.challegram.util.StringList;
+import org.thunderdog.challegram.util.TopicIconModifier;
 import org.thunderdog.challegram.v.CustomRecyclerView;
 import org.thunderdog.challegram.widget.CircleButton;
 import org.thunderdog.challegram.widget.ListInfoView;
+import tgx.td.ChatId;
+import tgx.td.MessageId;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -64,12 +77,7 @@ import me.vkryl.android.AnimatorUtils;
 import me.vkryl.android.widget.FrameLayoutFix;
 import me.vkryl.core.StringUtils;
 import me.vkryl.core.collection.IntList;
-import org.thunderdog.challegram.util.StringList;
-import org.thunderdog.challegram.navigation.SettingsWrapBuilder;
-import org.thunderdog.challegram.util.TopicIconModifier;
-import android.util.SparseIntArray;
-
-import tgx.td.MessageId;
+import me.vkryl.core.lambda.RunnableInt;
 
 public class ForumTopicsController extends TelegramViewController<ForumTopicsController.Arguments> implements
   Menu, MoreDelegate, View.OnClickListener, View.OnLongClickListener,
@@ -94,6 +102,17 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
     super(context, tdlib);
   }
 
+  private @Nullable RunnableInt recipientPicker;
+
+  void setRecipientPicker (RunnableInt onPick) {
+    recipientPicker = onPick;
+    searchInMessages = false;
+  }
+
+  private boolean pickerMode () {
+    return recipientPicker != null;
+  }
+
   private long chatId;
   private TdApi.Chat chat;
   /** Chat with a bot that has topics: no General topic, and topics can't be closed. */
@@ -111,6 +130,8 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
   private List<TdApi.ForumTopic> allTopics; // For restoring after search
   private ForumTopicList topicList;
   private final Runnable topicListListener = this::onTopicListChanged;
+  private boolean pinReorderEnabled;
+  private final java.util.Set<Integer> selectedTopics = new java.util.HashSet<>();
   private boolean reorderingPins;
   private boolean knownIsForum = true;
   private String currentSearchQuery;
@@ -170,12 +191,17 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
 
   @Override
   public View getCustomHeaderCell () {
-    return headerCell;
+    return pickerMode() ? null : headerCell;
   }
 
   @Override
   protected int getMenuId () {
     return R.id.menu_search;
+  }
+
+  @Override
+  protected int getSelectMenuId () {
+    return R.id.menu_forumTopicSelection;
   }
 
   @Override
@@ -187,13 +213,24 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
   public void fillMenuItems (int id, HeaderView header, LinearLayout menu) {
     if (id == R.id.menu_search) {
       header.addSearchButton(menu, this);
+      if (pickerMode()) {
+        View retry = header.addButton(menu, R.id.menu_btn_retry, R.drawable.baseline_sync_problem_24,
+          49f, this, getHeaderIconColorId());
+        retry.setContentDescription(Lang.getString(R.string.vg_RetryLoadingTopics));
+        retry.setVisibility(topicList.hasLoadError() ? View.VISIBLE : View.GONE);
+      } else {
+        header.addMoreButton(menu, this);
+      }
+    } else if (id == R.id.menu_forumTopicSelection) {
       header.addMoreButton(menu, this);
     } else if (id == R.id.menu_clear) {
       // Add toggle button before clear button (left of clear)
       // baseline_chat_bubble_24 for messages mode, baseline_forum_24 for topics mode
-      header.addButton(menu, R.id.btn_searchModeToggle,
-        searchInMessages ? R.drawable.baseline_chat_bubble_24 : R.drawable.baseline_forum_24,
-        getHeaderIconColorId(), this, Screen.dp(49f));
+      if (!pickerMode()) {
+        header.addButton(menu, R.id.btn_searchModeToggle,
+          searchInMessages ? R.drawable.baseline_chat_bubble_24 : R.drawable.baseline_forum_24,
+          getHeaderIconColorId(), this, Screen.dp(49f));
+      }
       header.addClearButton(menu, this);
     }
   }
@@ -201,12 +238,25 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
   @Override
   public void onMenuItemPressed (int id, View view) {
     if (id == R.id.menu_btn_search) {
+      pinReorderEnabled = false;
       openSearchMode();
     } else if (id == R.id.menu_btn_clear) {
       clearSearchInput();
+    } else if (id == R.id.menu_btn_retry && pickerMode()) {
+      retryTopics();
+    } else if (pickerMode()) {
+      return;
     } else if (id == R.id.btn_searchModeToggle) {
       toggleSearchMode();
     } else if (id == R.id.menu_btn_more) {
+      if (inSelectMode()) {
+        showSelectedTopicActions();
+        return;
+      }
+      if (pinReorderEnabled) {
+        showMore(new int[] {R.id.btn_done}, new String[] {Lang.getString(R.string.Done)});
+        return;
+      }
       IntList ids = new IntList(2);
       IntList icons = new IntList(2);
       StringList strings = new StringList(2);
@@ -231,15 +281,23 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
   }
 
   @Override
+  protected void onEnterSearchMode () {
+    super.onEnterSearchMode();
+    if (pickerMode()) createTopicButton.setVisibility(View.GONE);
+  }
+
+  @Override
   protected void onLeaveSearchMode () {
     navigatedFromSearch = false; // Reset navigation flag when leaving search
     cancelMessageSearch();
+    cancelTopicSearch();
     currentSearchQuery = null;
-    searchInMessages = true; // Reset to default (messages mode)
+    searchInMessages = !pickerMode(); // The recipient picker searches topic names only.
     messageSearchResults.clear();
     unfilteredMessageResults.clear();
     selectedFilterTopicIds.clear();
     updateFilterFabVisibility();
+    if (pickerMode() && isBotForum) createTopicButton.setVisibility(View.VISIBLE);
     if (allTopics != null) {
       topics.clear();
       topics.addAll(allTopics);
@@ -256,98 +314,73 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
       return;
     }
     currentSearchQuery = cleanQuery;
-    if (searchInMessages) {
-      searchMessages(cleanQuery);
-    } else {
-      searchTopics(cleanQuery);
-    }
+    runSearch();
   }
 
   private void toggleSearchMode () {
     searchInMessages = !searchInMessages;
-    cancelMessageSearch();
-    // Update toggle button icon
     if (headerView != null) {
       headerView.updateButton(R.id.menu_clear, R.id.btn_searchModeToggle, View.VISIBLE,
         searchInMessages ? R.drawable.baseline_chat_bubble_24 : R.drawable.baseline_forum_24);
     }
-
-    // Reset filter when switching modes
-    selectedFilterTopicIds.clear();
-    unfilteredMessageResults.clear();
-
-    // Re-search with the same query
-    if (!StringUtils.isEmpty(currentSearchQuery)) {
-      if (searchInMessages) {
-        searchMessages(currentSearchQuery);
-      } else {
-        searchTopics(currentSearchQuery);
-      }
-    } else {
-      // No query - restore original list if in topic mode, or show empty in message mode
-      if (!searchInMessages && allTopics != null) {
-        topics.clear();
-        topics.addAll(allTopics);
-        adapter.setTopics(topics, null);
-        updateEmptyView();
-      } else if (searchInMessages) {
-        messageSearchResults.clear();
-        adapter.setMessageSearchResults(messageSearchResults, null);
-        updateEmptyView();
-      }
-    }
-
-    // Update filter FAB visibility based on new mode
-    updateFilterFabVisibility();
+    runSearch();
   }
 
+  private void runSearch () {
+    cancelTopicSearch();
+    selectedFilterTopicIds.clear();
+    unfilteredMessageResults.clear();
+    if (searchInMessages) {
+      searchMessages(currentSearchQuery);
+    } else {
+      cancelMessageSearch();
+    }
+    updateTopicSearchRows();
+    updateFilterFabVisibility();
+    if (!StringUtils.isEmpty(currentSearchQuery)) {
+      int requestId = topicSearchRequestId;
+      String query = currentSearchQuery;
+      pendingTopicSearch = () -> {
+        pendingTopicSearch = null;
+        tdlib.send(new TdApi.GetForumTopics(chatId, query, 0, false, false, 0, 0, 0, SEARCH_TOPICS_LIMIT),
+          (found, error) -> runOnUiThreadOptional(() -> {
+            if (requestId != topicSearchRequestId) return;
+            if (found != null) remoteTopicMatches = Arrays.asList(found.topics);
+            updateTopicSearchRows();
+          }));
+      };
+      runOnUiThread(pendingTopicSearch, SEARCH_DELAY_MS);
+    }
+  }
+
+  private static final int SEARCH_TOPICS_LIMIT = 50;
   private int topicSearchRequestId;
+  private Runnable pendingTopicSearch;
+  private List<TdApi.ForumTopic> remoteTopicMatches = Collections.emptyList();
 
-  private void searchTopics (String query) {
-    final int requestId = ++topicSearchRequestId;
-    if (allTopics == null) {
-      return;
+  private void cancelTopicSearch () {
+    ++topicSearchRequestId;
+    if (pendingTopicSearch != null) {
+      removeCallbacks(pendingTopicSearch);
+      pendingTopicSearch = null;
     }
-    if (StringUtils.isEmpty(query)) {
+    remoteTopicMatches = Collections.emptyList();
+  }
+
+  private void updateTopicSearchRows () {
+    if (allTopics == null || adapter == null) return;
+    // Merge before filtering visibility: a newer hidden topic must mask an older remote match.
+    List<TdApi.ForumTopic> matches = ForumTopicSearch.matches(pickerMode() ? topicList.items() : allTopics, remoteTopicMatches, currentSearchQuery,
+      isBotForum, topicList::isRemoved);
+    if (searchInMessages) {
+      adapter.setTitleMatches(selectedFilterTopicIds.isEmpty() ? matches : Collections.emptyList());
+      updateEmptyViewForMessageSearch();
+    } else {
       topics.clear();
-      topics.addAll(allTopics);
-      adapter.setTopics(topics, null);
+      topics.addAll(StringUtils.isEmpty(currentSearchQuery) ? allTopics : topicsForView(matches));
+      adapter.setTopics(topics, currentSearchQuery);
       updateEmptyView();
-      return;
     }
-
-    String lowerQuery = query.toLowerCase();
-    topics.clear();
-    for (TdApi.ForumTopic topic : allTopics) {
-      if (topic.info.name.toLowerCase().contains(lowerQuery)) {
-        topics.add(topic);
-      }
-    }
-    adapter.setTopics(topics, query);
-    updateEmptyView();
-
-    if (!topicList.canLoadMore()) {
-      return;
-    }
-    tdlib.client().send(new TdApi.GetForumTopics(chatId, query, 0L, false, false, 0, 0, 0, TOPICS_PAGE_SIZE), result -> {
-      final TdApi.ForumTopics found = result.getConstructor() == TdApi.ForumTopics.CONSTRUCTOR ? (TdApi.ForumTopics) result : null;
-      runOnUiThreadOptional(() -> {
-        if (found == null || requestId != topicSearchRequestId || adapter.isMessageSearchMode || !query.equals(adapter.highlightQuery)) {
-          return;
-        }
-        int startIndex = topics.size();
-        for (TdApi.ForumTopic topic : found.topics) {
-          if (isShownTopic(topic) && !topicList.isRemoved(topic.info.forumTopicId) && indexOfTopic(topics, topic.info.forumTopicId) == -1) {
-            int index = indexOfTopic(allTopics, topic.info.forumTopicId);
-            topics.add(index != -1 ? allTopics.get(index) : topic);
-          }
-        }
-        if (topics.size() > startIndex) {
-          adapter.notifyItemRangeInserted(startIndex, topics.size() - startIndex);
-          updateEmptyView();
-        }
-      });
-    });
   }
 
   private void cancelMessageSearch () {
@@ -368,9 +401,9 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
     final int requestId = searchRequestId;
     lastSearchMessageId = 0;
     canLoadMoreMessages = false;
+    messageSearchResults.clear();
+    adapter.setMessageSearchResults(messageSearchResults, query);
     if (StringUtils.isEmpty(query)) {
-      messageSearchResults.clear();
-      adapter.setMessageSearchResults(messageSearchResults, null);
       updateEmptyView();
       return;
     }
@@ -394,7 +427,7 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
         }
         if (foundMessages != null) {
           lastSearchMessageId = foundMessages.nextFromMessageId;
-          canLoadMoreMessages = foundMessages.nextFromMessageId != 0;
+          canLoadMoreMessages = foundMessages.nextFromMessageId != 0 && foundMessages.nextFromMessageId != fromMessageId;
         } else {
           canLoadMoreMessages = false;
         }
@@ -442,8 +475,7 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
 
     int[] pending = {topicIdsToFetch.size()};
     for (Long topicId : topicIdsToFetch) {
-      tdlib.client().send(new TdApi.GetForumTopic(chatId, topicId.intValue()), topicResult -> {
-        final TdApi.ForumTopic topic = topicResult.getConstructor() == TdApi.ForumTopic.CONSTRUCTOR ? (TdApi.ForumTopic) topicResult : null;
+      tdlib.topics().refreshTopic(chatId, topicId.intValue(), topic -> {
         runOnUiThreadOptional(() -> {
           if (topic != null) {
             topicCache.put(topicId, topic);
@@ -498,14 +530,13 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
       }
     }
 
-    int startPosition = append ? messageSearchResults.size() - results.size() : 0;
     if (append && !results.isEmpty()) {
       // Notify only about new items for better performance
       int insertedCount = (!selectedFilterTopicIds.isEmpty())
         ? (int) results.stream().filter(r -> selectedFilterTopicIds.contains((long) r.topic.info.forumTopicId)).count()
         : results.size();
       if (insertedCount > 0) {
-        adapter.notifyItemRangeInserted(messageSearchResults.size() - insertedCount, insertedCount);
+        adapter.notifyItemRangeInserted(adapter.titleMatches.size() + messageSearchResults.size() - insertedCount, insertedCount);
       }
     } else {
       adapter.setMessageSearchResults(messageSearchResults, query);
@@ -517,9 +548,9 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
   }
 
   private void updateEmptyViewForMessageSearch () {
-    if (messageSearchResults.isEmpty()) {
+    if (adapter.getItemCount() == 0) {
       emptyView.setVisibility(View.VISIBLE);
-      emptyView.showInfo(Lang.getString(R.string.NoMessagesFound));
+      emptyView.showInfo(Lang.getString(isSearchingMessages ? R.string.LoadingTopics : R.string.NoMessagesFound));
     } else {
       emptyView.setVisibility(View.GONE);
     }
@@ -540,6 +571,14 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
 
   @Override
   public boolean performOnBackPressed (boolean fromTop, boolean commit) {
+    if (inSelectMode()) {
+      if (commit) closeSelectMode();
+      return true;
+    }
+    if (pinReorderEnabled) {
+      if (commit) pinReorderEnabled = false;
+      return true;
+    }
     if (inSearchMode()) {
       if (commit) {
         closeSearchMode(null);
@@ -553,19 +592,19 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
   protected View onCreateView (Context context) {
     contentView = new FrameLayoutFix(context);
     contentView.setLayoutParams(FrameLayoutFix.newParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-    ViewSupport.setThemedBackground(contentView, ColorId.filling);
+    ViewSupport.setThemedBackground(contentView, ColorId.filling, this);
 
-    // Create header view for clickable chat header
-    headerCell = new ChatHeaderView(context, tdlib, this);
-    headerCell.setCallback(this);
-    // Set inner margins to prevent title overlap with menu buttons
-    // Right margin: 48dp (more button) + 48dp (search button) + 8dp (padding) = 104dp
-    headerCell.setInnerMargins(Screen.dp(56f), Screen.dp(104f));
-    if (chat != null) {
-      headerCell.setChat(tdlib, chat, null, null);
-      if (isBotForum) {
-        // Bots type in topics, and the topic rows already show it
-        headerCell.removeChatStatus();
+    if (!pickerMode()) {
+      headerCell = new ChatHeaderView(context, tdlib, this);
+      headerCell.setCallback(this);
+      // Leave room for both header actions.
+      headerCell.setInnerMargins(Screen.dp(56f), Screen.dp(104f));
+      if (chat != null) {
+        headerCell.setChat(tdlib, chat, null, null);
+        if (isBotForum) {
+          // Bots type in topics, and the topic rows already show it.
+          headerCell.removeChatStatus();
+        }
       }
     }
 
@@ -581,8 +620,10 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
     // Admin-only drag-reorder of PINNED topics (#845). Drag is restricted to the
     // contiguous pinned prefix; on drop we send TdApi.SetPinnedForumTopics with the
     // new order. canManageTopics() is the same gate used for pin/unpin.
-    pinReorderTouchHelper = new ItemTouchHelper(new PinReorderCallback());
-    pinReorderTouchHelper.attachToRecyclerView(recyclerView);
+    if (!pickerMode()) {
+      pinReorderTouchHelper = new ItemTouchHelper(new PinReorderCallback());
+      pinReorderTouchHelper.attachToRecyclerView(recyclerView);
+    }
     recyclerView.addOnScrollListener(new RecyclerView.OnScrollListener() {
       @Override
       public void onScrolled (@NonNull RecyclerView recyclerView, int dx, int dy) {
@@ -592,7 +633,7 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
         int lastVisible = manager.findLastVisibleItemPosition();
 
         if (adapter.isMessageSearchMode) {
-          if (canLoadMoreMessages && !isSearchingMessages && lastVisible >= messageSearchResults.size() - 5) {
+          if (canLoadMoreMessages && !isSearchingMessages && lastVisible >= adapter.getItemCount() - 5) {
             loadMoreMessages();
           }
         } else if (topicList != null && lastVisible >= 0 && lastVisible >= topics.size() - 5) {
@@ -624,8 +665,10 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
     createTopicButton.setLayoutParams(fabParams);
     addThemeInvalidateListener(createTopicButton);
     contentView.addView(createTopicButton);
-    // Hide FAB if user can't create topics
-    createTopicButton.setVisibility(canCreateTopics() ? View.VISIBLE : View.GONE);
+    if (pickerMode() && isBotForum) {
+      createTopicButton.setContentDescription(Lang.getString(tdlib.canManageBotForumTopics(chatId) ? R.string.NewTopic : R.string.NewChat));
+    }
+    createTopicButton.setVisibility((pickerMode() ? isBotForum : canCreateTopics()) ? View.VISIBLE : View.GONE);
 
     // Filter topic FAB button (positioned above create button)
     FrameLayoutFix.LayoutParams filterFabParams = FrameLayoutFix.newParams(
@@ -650,19 +693,43 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
     if (supergroup != null) {
       knownIsForum = supergroup.isForum;
     }
-    if (ChatId.isSupergroup(chatId)) {
+    if (!pickerMode() && ChatId.isSupergroup(chatId)) {
       tdlib.cache().subscribeToSupergroupUpdates(ChatId.toSupergroupId(chatId), this);
     }
     topicList = tdlib.topics().list(chatId);
     topicList.addListener(topicListListener);
     onTopicListChanged();
 
-    return contentView;
+    return pickerMode() ? wrapRecipientPicker(contentView) : contentView;
+  }
+
+  private View wrapRecipientPicker (FrameLayoutFix listContent) {
+    FrameLayoutFix screen = new FrameLayoutFix(context());
+    screen.setLayoutParams(FrameLayoutFix.newParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    ViewSupport.setThemedBackground(screen, ColorId.filling, this);
+    FrameLayoutFix.LayoutParams params = FrameLayoutFix.newParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+    params.topMargin = HeaderView.getSize(false);
+    screen.addView(listContent, params);
+    headerView = new HeaderView(context());
+    headerView.initWithSingleController(this, false);
+    getSearchHeaderView(headerView);
+    screen.addView(headerView);
+    return screen;
+  }
+
+  @Override
+  public void dispatchSystemInsets (View parentView, ViewGroup.MarginLayoutParams originalParams, Rect legacyInsets, Rect insets, Rect insetsWithoutIme, Rect systemInsets, Rect systemInsetsWithoutIme, boolean fitsSystemWindows) {
+    super.dispatchSystemInsets(parentView, originalParams, legacyInsets, insets, insetsWithoutIme, systemInsets, systemInsetsWithoutIme, fitsSystemWindows);
+    if (pickerMode()) {
+      originalParams.setMargins(0, 0, 0, 0);
+      parentView.setPadding(insets.left, insets.top, insets.right, insets.bottom);
+    }
   }
 
   @Override
   public void destroy () {
     super.destroy();
+    cancelTopicSearch();
     if (pendingSearch != null) {
       removeCallbacks(pendingSearch);
       pendingSearch = null;
@@ -678,7 +745,7 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
     Views.destroyRecyclerView(recyclerView);
     if (topicList != null) {
       topicList.removeListener(topicListListener);
-      if (ChatId.isSupergroup(chatId)) {
+      if (!pickerMode() && ChatId.isSupergroup(chatId)) {
         tdlib.cache().unsubscribeFromSupergroupUpdates(ChatId.toSupergroupId(chatId), this);
       }
     }
@@ -686,7 +753,10 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
 
   @Override
   public void onMoreItemPressed (int id) {
-    if (id == R.id.btn_retry) {
+    if (pickerMode()) return;
+    if (id == R.id.btn_done && pinReorderEnabled) {
+      pinReorderEnabled = false;
+    } else if (id == R.id.btn_retry) {
       topicList.retry();
     } else if (id == R.id.btn_viewAsTabs) {
       // Save preference for tabs view
@@ -732,15 +802,13 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
 
   @Override
   public void onChatHeaderClick () {
-    if (chat != null) {
+    if (chat != null && !inSelectMode()) {
       ProfileController controller = new ProfileController(context, tdlib);
       controller.setShareCustomHeaderView(true);
       controller.setArguments(new ProfileController.Args(chat, null, false));
       navigateTo(controller);
     }
   }
-
-  private static final int TOPICS_PAGE_SIZE = 100;
 
   /** The topic list is shown as is: no topic name search, no message search. */
   private boolean isShowingAllTopics () {
@@ -751,12 +819,15 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
     if (isDestroyed() || reorderingPins) {
       return;
     }
-    allTopics = topicList.items();
-    if (adapter == null || adapter.isMessageSearchMode) {
-      return;
+    allTopics = topicsForView(topicList.items());
+    if (pickerMode() && allTopics.isEmpty()) topicList.loadMore();
+    if (pickerMode() && headerView != null) {
+      headerView.updateButton(R.id.menu_search, R.id.menu_btn_retry,
+        button -> button.setVisibility(topicList.hasLoadError() ? View.VISIBLE : View.GONE));
     }
+    if (adapter == null) return;
     if (!isShowingAllTopics()) {
-      updateTopicSearchFromList();
+      updateTopicSearchRows();
       return;
     }
     final List<TdApi.ForumTopic> oldTopics = new ArrayList<>(topics);
@@ -783,35 +854,15 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
         return oldTopics.get(oldItemPosition) == topics.get(newItemPosition);
       }
     }).dispatchUpdatesTo(adapter);
-    updateEmptyView();
-  }
-
-  /** Chats with bots don't show the General topic, as in the official app. */
-  private boolean isShownTopic (TdApi.ForumTopic topic) {
-    return !(isBotForum && topic.info.isGeneral);
-  }
-
-  /** Refresh local matches without issuing a new remote search on every unread-count change. */
-  private void updateTopicSearchFromList () {
-    String query = adapter.highlightQuery;
-    if (StringUtils.isEmpty(query)) {
-      return;
+    int before = selectedTopics.size();
+    for (java.util.Iterator<Integer> i = selectedTopics.iterator(); i.hasNext(); ) {
+      int id = i.next();
+      if (topicList.isRemoved(id) || indexOfTopic(topics, id) < 0) i.remove();
     }
-    String lowerQuery = query.toLowerCase();
-    List<TdApi.ForumTopic> oldResults = new ArrayList<>(topics);
-    topics.clear();
-    for (TdApi.ForumTopic topic : allTopics) {
-      if (topic.info.name.toLowerCase().contains(lowerQuery)) {
-        topics.add(topic);
-      }
+    if (selectedTopics.size() != before) {
+      if (selectedTopics.isEmpty()) closeSelectMode();
+      else setSelectedCount(selectedTopics.size());
     }
-    for (TdApi.ForumTopic topic : oldResults) {
-      int id = topic.info.forumTopicId;
-      if (!topicList.isRemoved(id) && indexOfTopic(allTopics, id) == -1) {
-        topics.add(topic);
-      }
-    }
-    adapter.setTopics(topics, query);
     updateEmptyView();
   }
 
@@ -819,7 +870,7 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
     if (topics.isEmpty()) {
       emptyView.setVisibility(View.VISIBLE);
       if (isShowingAllTopics() && topicList != null && topicList.hasLoadError()) {
-        emptyView.showInfo(Lang.getString(R.string.vg_RetryLoadingTopics), v -> topicList.retry());
+        emptyView.showInfo(Lang.getString(R.string.vg_RetryLoadingTopics), v -> retryTopics());
       } else {
         emptyView.showInfo(Lang.getString(isShowingAllTopics() && topicList != null && topicList.isLoading() ?
           R.string.LoadingTopics : R.string.NoTopics));
@@ -829,8 +880,52 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
     }
   }
 
+  private void retryTopics () {
+    topicList.retry();
+    if (pickerMode()) onTopicListChanged();
+  }
+
+  private List<TdApi.ForumTopic> topicsForView (List<TdApi.ForumTopic> source) {
+    if (!pickerMode()) return source;
+    List<TdApi.ForumTopic> result = new ArrayList<>(source.size());
+    for (TdApi.ForumTopic topic : source) {
+      if (!topic.info.isHidden) result.add(topic);
+    }
+    return result;
+  }
+
+  @Nullable TdApi.ForumTopic recipientTopic (int topicId) {
+    if (topicList.isRemoved(topicId)) return null;
+    // Prefer live state, including a topic that became hidden or closed since search returned.
+    for (TdApi.ForumTopic topic : topicList.items()) {
+      if (topic.info.forumTopicId == topicId) return topic;
+    }
+    for (TdApi.ForumTopic topic : remoteTopicMatches) {
+      if (topic.info.forumTopicId == topicId) return topic;
+    }
+    return null;
+  }
+
+  boolean canPickTopic (TdApi.ForumTopicInfo info) {
+    return info.chatId == chatId && !info.isHidden && (!isBotForum || !info.isGeneral) &&
+      (!info.isClosed || ForumTopicPermissions.canClose(isBotForum, tdlib.chatStatus(chatId), info));
+  }
+
   @Override
   public void onClick (View v) {
+    if (recipientPicker != null) {
+      if (v.getId() == R.id.btn_createTopic && isBotForum) {
+        recipientPicker.runWithInt(0); // A bot conversation starts only if the user sends afterwards.
+      } else if (v.getTag() instanceof TdApi.ForumTopic) {
+        recipientPicker.runWithInt(((TdApi.ForumTopic) v.getTag()).info.forumTopicId);
+      }
+      return;
+    }
+    if (pinReorderEnabled) return;
+    if (inSelectMode()) {
+      if (v.getTag() instanceof TdApi.ForumTopic) toggleTopicSelection((TdApi.ForumTopic) v.getTag());
+      return;
+    }
     int id = v.getId();
     if (id == R.id.btn_createTopic) {
       if (isBotForum) {
@@ -857,10 +952,12 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
 
   @Override
   public boolean onLongClick (View v) {
+    if (pickerMode()) return false;
     Object tag = v.getTag();
     if (tag instanceof TdApi.ForumTopic) {
       TdApi.ForumTopic topic = (TdApi.ForumTopic) tag;
-      showTopicOptions(topic);
+      if (inSelectMode()) toggleTopicSelection(topic);
+      else showTopicOptions(topic);
       return true;
     }
     return false;
@@ -922,242 +1019,84 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
   }
 
   private void showTopicOptions (TdApi.ForumTopic topic) {
-    IntList ids = new IntList(5);
-    IntList icons = new IntList(5);
-    IntList colors = new IntList(5);
-    ArrayList<String> strings = new ArrayList<>();
+    ForumTopicActions.show(this, topicList, topic, pinnedTopicCount() > 1 && isShowingAllTopics() ? this::beginPinnedReorder : null,
+      deleted -> { }, isShowingAllTopics() && !inSearchMode() ? () -> toggleTopicSelection(topic) : null);
+  }
 
-    boolean canManage = canManageTopics();
+  private void toggleTopicSelection (TdApi.ForumTopic topic) {
+    int id = topic.info.forumTopicId;
+    if (!isShowingAllTopics() || inSearchMode() || indexOfTopic(topics, id) < 0) return;
+    if (!selectedTopics.add(id)) selectedTopics.remove(id);
+    if (selectedTopics.isEmpty()) {
+      closeSelectMode();
+    } else if (inSelectMode()) {
+      setSelectedCount(selectedTopics.size());
+    } else {
+      pinReorderEnabled = false;
+      createTopicButton.setVisibility(View.GONE);
+      openSelectMode(1);
+    }
+    updateVisibleSelection(true);
+  }
 
-    // Admin-only: Pin/Unpin
-    if (canManage) {
-      if (topic.isPinned) {
-        ids.append(R.id.btn_unpinTopic);
-        icons.append(R.drawable.deproko_baseline_pin_undo_24);
-        colors.append(OptionColor.NORMAL);
-        strings.add(Lang.getString(R.string.UnpinTopic));
-      } else {
-        ids.append(R.id.btn_pinTopic);
-        icons.append(R.drawable.deproko_baseline_pin_24);
-        colors.append(OptionColor.NORMAL);
-        strings.add(Lang.getString(R.string.PinTopic));
-      }
+  @Override
+  public void onLeaveSelectMode () {
+    selectedTopics.clear();
+    updateVisibleSelection(true);
+    createTopicButton.setVisibility(canCreateTopics() ? View.VISIBLE : View.GONE);
+  }
 
-      // Admin-only: Close/Reopen (topics of chats with bots can't be closed)
-      if (!isBotForum) {
-        boolean isClosed = topic.info.isClosed;
-        ids.append(isClosed ? R.id.btn_reopenTopic : R.id.btn_closeTopic);
-        icons.append(R.drawable.baseline_lock_24);
-        colors.append(OptionColor.NORMAL);
-        strings.add(Lang.getString(isClosed ? R.string.ReopenTopic : R.string.CloseTopic));
+  private void updateVisibleSelection (boolean animated) {
+    for (int i = 0; i < recyclerView.getChildCount(); i++) {
+      View view = recyclerView.getChildAt(i);
+      if (view instanceof ChatView) {
+        Object tag = view.getTag();
+        ((ChatView) view).setIsSelected(tag instanceof TdApi.ForumTopic &&
+          selectedTopics.contains(((TdApi.ForumTopic) tag).info.forumTopicId), animated);
       }
     }
+  }
 
-    // Notifications (always available for members)
-    boolean isMuted = tdlib.forumTopicNeedsMuteIcon(chatId, topic);
-    ids.append(R.id.btn_notifications);
-    icons.append(isMuted ? R.drawable.baseline_notifications_off_24 : R.drawable.baseline_notifications_24);
-    colors.append(OptionColor.NORMAL);
-    strings.add(Lang.getString(isMuted ? R.string.Unmute : R.string.Mute));
+  private List<TdApi.ForumTopic> currentSelection (java.util.Set<Integer> ids) {
+    List<TdApi.ForumTopic> selected = new ArrayList<>(ids.size());
+    for (TdApi.ForumTopic topic : topicList.items()) {
+      if (ids.contains(topic.info.forumTopicId)) selected.add(topic);
+    }
+    return selected.size() == ids.size() ? selected : Collections.emptyList();
+  }
 
-    // Admin-only: Edit
-    if (canManage) {
-      ids.append(R.id.btn_editTopic);
-      icons.append(R.drawable.baseline_edit_24);
-      colors.append(OptionColor.NORMAL);
-      strings.add(Lang.getString(R.string.EditTopic));
-
-      // Admin-only: Change Icon (not for General topic)
-      if (!topic.info.isGeneral) {
-        ids.append(R.id.btn_editTopicIcon);
-        icons.append(R.drawable.baseline_palette_24);
-        colors.append(OptionColor.NORMAL);
-        strings.add(Lang.getString(R.string.ChangeTopicIcon));
-      }
-
-      // Admin-only: Delete
-      if (!topic.info.isGeneral) {
-        ids.append(R.id.btn_deleteTopic);
-        icons.append(R.drawable.baseline_delete_24);
-        colors.append(OptionColor.RED);
-        strings.add(Lang.getString(R.string.DeleteTopic));
+  private void showSelectedTopicActions () {
+    java.util.Set<Integer> ids = new java.util.HashSet<>(selectedTopics);
+    List<TdApi.ForumTopic> selected = currentSelection(ids);
+    Options.Builder options = new Options.Builder();
+    List<ForumTopicActions.Batch> actions = new ArrayList<>();
+    for (ForumTopicActions.Batch action : ForumTopicActions.Batch.values()) {
+      if (action.allowed(tdlib, chatId, selected)) {
+        actions.add(action);
+        options.item(new OptionItem(action.id, Lang.getString(action.title),
+          action == ForumTopicActions.Batch.DELETE ? OptionColor.RED : OptionColor.NORMAL, action.icon));
       }
     }
-
-    showOptions(topic.info.name, ids.get(), strings.toArray(new String[0]), colors.get(), icons.get(), (itemView, id) -> {
-      if (id == R.id.btn_pinTopic) {
-        toggleTopicPinned(topic, true);
-      } else if (id == R.id.btn_unpinTopic) {
-        toggleTopicPinned(topic, false);
-      } else if (id == R.id.btn_closeTopic) {
-        toggleTopicClosed(topic, true);
-      } else if (id == R.id.btn_reopenTopic) {
-        toggleTopicClosed(topic, false);
-      } else if (id == R.id.btn_notifications) {
-        tdlib.ui().showForumTopicMuteOptions(this, topic, null);
-      } else if (id == R.id.btn_editTopic) {
-        editTopic(topic);
-      } else if (id == R.id.btn_editTopicIcon) {
-        showTopicIconPicker(topic);
-      } else if (id == R.id.btn_deleteTopic) {
-        deleteTopic(topic);
-      }
-      return true;
-    });
-  }
-
-  private void toggleTopicPinned (TdApi.ForumTopic topic, boolean pinned) {
-    tdlib.client().send(new TdApi.ToggleForumTopicIsPinned(topic.info.chatId, topic.info.forumTopicId, pinned), result -> {
-      if (result.getConstructor() == TdApi.Error.CONSTRUCTOR) {
-        UI.post(() -> UI.showError(result));
-      }
-    });
-  }
-
-  private void toggleTopicClosed (TdApi.ForumTopic topic, boolean closed) {
-    tdlib.client().send(new TdApi.ToggleForumTopicIsClosed(topic.info.chatId, topic.info.forumTopicId, closed), result -> {
-      if (result.getConstructor() == TdApi.Error.CONSTRUCTOR) {
-        UI.post(() -> UI.showError(result));
-      }
-    });
-  }
-
-  private void editTopic (TdApi.ForumTopic topic) {
-    openInputAlert(
-      Lang.getString(R.string.EditTopic),
-      Lang.getString(R.string.TopicNameHint),
-      R.string.Done,
-      R.string.Cancel,
-      topic.info.name,
-      (inputView, result) -> {
-        String newName = result.trim();
-        if (newName.isEmpty()) {
-          inputView.setInErrorState(true);
-          return false;
-        }
-        if (newName.length() > 128) {
-          inputView.setInErrorState(true);
-          return false;
-        }
-        // Edit the topic with new name, keep existing icon
-        tdlib.client().send(new TdApi.EditForumTopic(
-          topic.info.chatId,
-          topic.info.forumTopicId,
-          newName,
-          false, // editIconCustomEmoji
-          0 // iconCustomEmojiId (not changing)
-        ), result1 -> {
-          UI.post(() -> {
-            if (result1.getConstructor() == TdApi.Ok.CONSTRUCTOR) {
-              // Topic edited successfully, will be updated via listener
-            } else if (result1.getConstructor() == TdApi.Error.CONSTRUCTOR) {
-              UI.showError(result1);
-            }
-          });
-        });
-        return true;
-      },
-      true
-    );
-  }
-
-  private void showTopicIconPicker (TdApi.ForumTopic topic) {
-    // First, load available default topic icons from TDLib
-    tdlib.client().send(new TdApi.GetForumTopicDefaultIcons(), result -> {
-      UI.post(() -> {
-        if (result.getConstructor() == TdApi.Stickers.CONSTRUCTOR) {
-          TdApi.Stickers stickers = (TdApi.Stickers) result;
-          showTopicIconPickerWithStickers(topic, stickers.stickers);
-        } else if (result.getConstructor() == TdApi.Error.CONSTRUCTOR) {
-          UI.showError(result);
-        }
-      });
-    });
-  }
-
-  private void showTopicIconPickerWithStickers (TdApi.ForumTopic topic, TdApi.Sticker[] stickers) {
-    // Build options list
-    // First option: Reset to colored circle (if topic has custom emoji)
-    boolean hasCustomEmoji = topic.info.icon != null && topic.info.icon.customEmojiId != 0;
-
-    IntList ids = new IntList(15);
-    ArrayList<String> strings = new ArrayList<>();
-    IntList iconsList = new IntList(15);
-
-    if (hasCustomEmoji) {
-      ids.append(R.id.btn_resetIcon);
-      strings.add(Lang.getString(R.string.ResetTopicIcon));
-      iconsList.append(R.drawable.baseline_undo_24);
-    }
-
-    // Add sticker options (limit to reasonable number)
-    int maxStickers = Math.min(stickers.length, 12);
-    for (int i = 0; i < maxStickers; i++) {
-      // Option id is the sticker position + 1: resource ids never fall into this range
-      ids.append(i + 1);
-      strings.add(!StringUtils.isEmpty(stickers[i].emoji) ? stickers[i].emoji : Lang.getString(R.string.format_topicIconNumber, i + 1));
-      iconsList.append(0); // No drawable icon, uses text
-    }
-
-    showOptions(
-      Lang.getString(R.string.ChangeTopicIcon),
-      ids.get(),
-      strings.toArray(new String[0]),
-      null,
-      iconsList.get(),
-      (itemView, id) -> {
-        if (id == R.id.btn_resetIcon) {
-          // Reset to colored circle
-          setTopicIcon(topic, 0);
+    if (actions.isEmpty()) return;
+    showOptions(options.build(), (view, id) -> {
+      for (ForumTopicActions.Batch action : actions) {
+        if (id != action.id) continue;
+        Runnable apply = () -> {
+          if (isDestroyed() || !selectedTopics.equals(ids)) return;
+          List<TdApi.ForumTopic> latest = currentSelection(ids);
+          if (!action.allowed(tdlib, chatId, latest)) return;
+          closeSelectMode();
+          action.send(this, topicList, chatId, latest);
+        };
+        if (action == ForumTopicActions.Batch.DELETE) {
+          showConfirm(Lang.getString(R.string.vg_DeleteForumTopicsConfirm), Lang.getString(R.string.Delete),
+            action.icon, OptionColor.RED, apply);
         } else {
-          // Set custom emoji icon
-          int stickerIndex = id - 1;
-          if (stickerIndex >= 0 && stickerIndex < maxStickers) {
-            // The sticker id is the custom emoji identifier for custom emoji stickers
-            setTopicIcon(topic, stickers[stickerIndex].id);
-          }
+          apply.run();
         }
         return true;
       }
-    );
-  }
-
-  private void setTopicIcon (TdApi.ForumTopic topic, long customEmojiId) {
-    tdlib.client().send(new TdApi.EditForumTopic(
-      topic.info.chatId,
-      topic.info.forumTopicId,
-      topic.info.name,
-      true, // editIconCustomEmoji
-      customEmojiId // 0 = reset to colored circle, non-zero = custom emoji
-    ), result -> {
-      UI.post(() -> {
-        if (result.getConstructor() == TdApi.Error.CONSTRUCTOR) {
-          UI.showError(result);
-        }
-      });
-    });
-  }
-
-  private void deleteTopic (TdApi.ForumTopic topic) {
-    showConfirm(Lang.getStringBold(R.string.DeleteTopicConfirm, topic.info.name), Lang.getString(R.string.Delete), R.drawable.baseline_delete_24, OptionColor.RED, () -> {
-      tdlib.client().send(new TdApi.DeleteForumTopic(topic.info.chatId, topic.info.forumTopicId), result -> {
-        if (result.getConstructor() == TdApi.Ok.CONSTRUCTOR) {
-          // Remove from local list immediately
-          UI.post(() -> {
-            topicList.remove(topic.info.forumTopicId);
-            if (!isDestroyed() && !adapter.isMessageSearchMode) {
-              int index = indexOfTopic(topics, topic.info.forumTopicId);
-              if (index != -1) {
-                topics.remove(index);
-                adapter.notifyItemRemoved(index);
-                updateEmptyView();
-              }
-            }
-          });
-        } else if (result.getConstructor() == TdApi.Error.CONSTRUCTOR) {
-          UI.post(() -> UI.showError(result));
-        }
-      });
+      return false;
     });
   }
 
@@ -1295,98 +1234,32 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
     pendingFilterTopicIds = null;
 
     adapter.setMessageSearchResults(messageSearchResults, currentSearchQuery);
-    updateEmptyViewForMessageSearch();
+    updateTopicSearchRows();
   }
 
   private void showCreateTopicDialog () {
-    openInputAlert(
-      Lang.getString(R.string.NewTopic),
-      Lang.getString(R.string.TopicNameHint),
-      R.string.Done,
-      R.string.Cancel,
-      null,
-      (inputView, result) -> {
-        String name = result.trim();
-        if (name.isEmpty()) {
-          inputView.setInErrorState(true);
-          return false;
-        }
-        if (name.length() > 128) {
-          inputView.setInErrorState(true);
-          return false;
-        }
-        createTopic(name);
-        return true;
-      },
-      true
-    );
-  }
-
-  private void createTopic (String name) {
-    // Standard topic colors from Telegram
-    int[] topicColors = {
-      0x6FB9F0, // Blue
-      0xFFD67E, // Yellow
-      0xCB86DB, // Purple
-      0x8EEE98, // Green
-      0xFF93B2, // Pink
-      0xFB6F5F  // Red
-    };
-    // Pick a random color
-    int color = topicColors[(int) (Math.random() * topicColors.length)];
-
-    TdApi.ForumTopicIcon icon = new TdApi.ForumTopicIcon(color, 0);
-
-    tdlib.client().send(new TdApi.CreateForumTopic(chatId, name, false, icon), result -> {
-      UI.post(() -> {
-        if (result.getConstructor() == TdApi.ForumTopicInfo.CONSTRUCTOR) {
-          topicList.requestTopic(((TdApi.ForumTopicInfo) result).forumTopicId);
-        } else if (result.getConstructor() == TdApi.Error.CONSTRUCTOR) {
-          UI.showError(result);
-        }
-      });
+    ForumTopicActions.create(this, chat, info -> {
+      topicList.requestTopic(info.forumTopicId);
+      ForumTopicActions.openCreatedTopic(this, chat, info);
     });
   }
 
   private boolean canCreateTopics () {
-    if (isBotForum) {
-      return tdlib.canManageBotForumTopics(chatId);
-    }
-    TdApi.ChatMemberStatus status = tdlib.chatStatus(chatId);
-    if (status == null) return false;
-
-    switch (status.getConstructor()) {
-      case TdApi.ChatMemberStatusCreator.CONSTRUCTOR:
-        return true;
-      case TdApi.ChatMemberStatusAdministrator.CONSTRUCTOR:
-        return ((TdApi.ChatMemberStatusAdministrator) status).rights.canManageTopics;
-      case TdApi.ChatMemberStatusMember.CONSTRUCTOR:
-      case TdApi.ChatMemberStatusRestricted.CONSTRUCTOR:
-        // Check chat-level permissions
-        return chat != null && chat.permissions != null && chat.permissions.canCreateTopics;
-      default:
-        return false;
-    }
+    return ForumTopicActions.canCreate(tdlib, chat);
   }
 
   private boolean canManageTopics () {
-    if (isBotForum) {
-      return tdlib.canManageBotForumTopics(chatId);
-    }
-    TdApi.ChatMemberStatus status = tdlib.chatStatus(chatId);
-    if (status == null) return false;
-
-    switch (status.getConstructor()) {
-      case TdApi.ChatMemberStatusCreator.CONSTRUCTOR:
-        return true;
-      case TdApi.ChatMemberStatusAdministrator.CONSTRUCTOR:
-        return ((TdApi.ChatMemberStatusAdministrator) status).rights.canManageTopics;
-      default:
-        return false;
-    }
+    return ForumTopicPermissions.canManage(isBotForum, tdlib.canManageBotForumTopics(chatId), tdlib.chatStatus(chatId));
   }
 
   // ---- Pinned topic drag-reorder (#845) ----
+
+  void beginPinnedReorder () {
+    if (!isDestroyed() && isShowingAllTopics() && canManageTopics() && pinnedTopicCount() > 1) {
+      pinReorderEnabled = true;
+      UI.showToast(R.string.HoldAndDragToReorder, Toast.LENGTH_SHORT);
+    }
+  }
 
   // Pinned topics form a contiguous prefix of `topics`.
   private int pinnedTopicCount () {
@@ -1404,7 +1277,7 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
 
   // True when the topic at `position` is a pinned topic the admin may reorder.
   private boolean canReorderPinnedTopicAt (int position) {
-    if (!canManageTopics() || !isShowingAllTopics()) {
+    if (!pinReorderEnabled || !canManageTopics() || !isShowingAllTopics()) {
       return false;
     }
     int pinnedCount = pinnedTopicCount();
@@ -1455,25 +1328,35 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
   }
 
   private class PinReorderCallback extends ItemTouchHelper.Callback {
+    private final Paint swipeText = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+    PinReorderCallback () { swipeText.setTextSize(Screen.dp(14)); }
+
     private int dragFrom = -1;
     private int dragTo = -1;
 
     @Override
     public boolean isLongPressDragEnabled () {
-      // Movement flags below still gate whether any given row is draggable.
-      return true;
+      // A normal long press opens actions, including on pinned entries.
+      return pinReorderEnabled;
     }
 
     @Override
     public boolean isItemViewSwipeEnabled () {
-      return false; // Drag only — no swipe.
+      return !pinReorderEnabled && selectedTopics.isEmpty() && !inSearchMode() && !isBotForum && isShowingAllTopics();
+    }
+
+    private boolean canSwipeGeneral (Object tag) {
+      return tag instanceof TdApi.ForumTopic && ForumTopicPermissions.canHideGeneral(isBotForum,
+        tdlib.chatStatus(chatId), ((TdApi.ForumTopic) tag).info);
     }
 
     @Override
     public int getMovementFlags (@NonNull RecyclerView recyclerView, @NonNull RecyclerView.ViewHolder viewHolder) {
-      if (!canReorderPinnedTopicAt(viewHolder.getBindingAdapterPosition())) {
-        return 0;
+      if (isItemViewSwipeEnabled() && canSwipeGeneral(viewHolder.itemView.getTag())) {
+        return makeMovementFlags(0, Lang.rtl() ? ItemTouchHelper.RIGHT : ItemTouchHelper.LEFT);
       }
+      if (!canReorderPinnedTopicAt(viewHolder.getBindingAdapterPosition())) return 0;
       return makeMovementFlags(ItemTouchHelper.UP | ItemTouchHelper.DOWN, 0);
     }
 
@@ -1503,7 +1386,36 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
 
     @Override
     public void onSwiped (@NonNull RecyclerView.ViewHolder viewHolder, int direction) {
-      // No-op: swipe is disabled.
+      int index = viewHolder.getBindingAdapterPosition();
+      if (index < 0 || index >= topics.size()) return;
+      TdApi.ForumTopic topic = topics.get(index);
+      adapter.notifyItemChanged(index);
+      if (viewHolder.itemView.getTag() == topic && isItemViewSwipeEnabled() && canSwipeGeneral(topic)) {
+        ForumTopicActions.toggleGeneral(ForumTopicsController.this, topicList, topic.info);
+      }
+    }
+
+    @Override
+    public void onChildDraw (@NonNull Canvas canvas, @NonNull RecyclerView list, @NonNull RecyclerView.ViewHolder holder,
+                             float dx, float dy, int state, boolean isActive) {
+      Object tag = holder.itemView.getTag();
+      if (state == ItemTouchHelper.ACTION_STATE_SWIPE && dx != 0 && tag instanceof TdApi.ForumTopic) {
+        View row = holder.itemView;
+        boolean right = dx > 0;
+        float left = right ? row.getLeft() : row.getRight() + dx;
+        float end = right ? row.getLeft() + dx : row.getRight();
+        canvas.save();
+        canvas.clipRect(left, row.getTop(), end, row.getBottom());
+        canvas.drawColor(Theme.getColor(ColorId.filling));
+        swipeText.setColor(Theme.getColor(ColorId.textNeutral));
+        swipeText.setTextAlign(right ? Paint.Align.LEFT : Paint.Align.RIGHT);
+        TdApi.ForumTopicInfo info = ((TdApi.ForumTopic) tag).info;
+        canvas.drawText(Lang.getString(info.isHidden ? R.string.vg_ShowGeneralTopic : R.string.vg_HideGeneralTopic),
+          right ? left + Screen.dp(16) : end - Screen.dp(16),
+          (row.getTop() + row.getBottom() - swipeText.ascent() - swipeText.descent()) / 2, swipeText);
+        canvas.restore();
+      }
+      super.onChildDraw(canvas, list, holder, dx, dy, state, isActive);
     }
 
     @Override
@@ -1511,7 +1423,7 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
       super.clearView(recyclerView, viewHolder);
       reorderingPins = false;
       if (!isDestroyed() && dragFrom != -1 && dragTo != -1) {
-        if (dragFrom != dragTo) {
+        if (dragFrom != dragTo && canManageTopics() && isShowingAllTopics()) {
           sendPinnedTopicsOrder();
         } else {
           onTopicListChanged();
@@ -1531,16 +1443,19 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
         final boolean wasForum = knownIsForum;
         knownIsForum = supergroup.isForum;
         if (wasForum && !supergroup.isForum && chat != null) {
-          // Forum mode was disabled - navigate to regular chat view
-          navigateBack();
-          tdlib.ui().post(() -> {
-            if (!isDestroyed()) {
-              tdlib.ui().openChat(this, chat.id, new TdlibUi.ChatOpenParameters().keepStack());
-            }
-          });
+          if (isFocused()) openWithoutTopics();
+          else addOneShotFocusListener(() -> tdlib.ui().post(this::openWithoutTopics));
         }
       }
     });
+  }
+
+  private void openWithoutTopics () {
+    if (isDestroyed() || !isFocused() || knownIsForum || navigationController() == null ||
+        navigationController().getCurrentStackItem() != this) return;
+    MessagesController messages = new MessagesController(context, tdlib);
+    messages.setArguments(new MessagesController.Arguments(null, chat, null, null, null, 0, null));
+    ChatTopicTabs.replace(this, messages);
   }
 
   @Override
@@ -1566,6 +1481,7 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
     private final ForumTopicsController controller;
     private List<TdApi.ForumTopic> topics = new ArrayList<>();
     private List<TopicMessageSearchResult> messageSearchResults = new ArrayList<>();
+    private List<TdApi.ForumTopic> titleMatches = Collections.emptyList();
     private boolean isMessageSearchMode = false;
     private String highlightQuery;
 
@@ -1577,7 +1493,15 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
       this.topics = topics;
       this.highlightQuery = highlightQuery;
       this.isMessageSearchMode = false;
+      titleMatches = Collections.emptyList();
       notifyDataSetChanged();
+    }
+
+    void setTitleMatches (List<TdApi.ForumTopic> matches) {
+      if (!titleMatches.equals(matches)) {
+        titleMatches = matches;
+        notifyDataSetChanged();
+      }
     }
 
     void setMessageSearchResults (List<TopicMessageSearchResult> results, @Nullable String highlightQuery) {
@@ -1592,18 +1516,18 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
     public ForumTopicViewHolder onCreateViewHolder (@NonNull ViewGroup parent, int viewType) {
       ChatView view = new ChatView(parent.getContext(), controller.tdlib);
       view.setOnClickListener(controller);
-      view.setOnLongClickListener(controller);
+      if (!controller.pickerMode()) view.setOnLongClickListener(controller);
       controller.addThemeInvalidateListener(view);
       return new ForumTopicViewHolder(view);
     }
 
     @Override
     public void onBindViewHolder (@NonNull ForumTopicViewHolder holder, int position) {
-      if (isMessageSearchMode) {
-        TopicMessageSearchResult result = messageSearchResults.get(position);
+      if (isMessageSearchMode && position >= titleMatches.size()) {
+        TopicMessageSearchResult result = messageSearchResults.get(position - titleMatches.size());
         holder.bind(controller, result.topic, result.foundMessage, result.highlightQuery, result);
       } else {
-        TdApi.ForumTopic topic = topics.get(position);
+        TdApi.ForumTopic topic = isMessageSearchMode && position < titleMatches.size() ? titleMatches.get(position) : topics.get(position);
         holder.bind(controller, topic, null, highlightQuery, topic);
       }
     }
@@ -1625,7 +1549,7 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
 
     @Override
     public int getItemCount () {
-      return isMessageSearchMode ? messageSearchResults.size() : topics.size();
+      return isMessageSearchMode ? titleMatches.size() + messageSearchResults.size() : topics.size();
     }
   }
 
@@ -1643,7 +1567,14 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
       }
       TGChat oldRow = view.getChat();
       view.setTag(tag);
+      view.setIsSelected(controller.selectedTopics.contains(topic.info.forumTopicId), false);
       view.setChat(chat != null ? TGChat.newForumTopic(controller, chat, topic, foundMessage, highlightQuery) : null);
+      if (controller.pickerMode()) {
+        boolean enabled = controller.canPickTopic(topic.info);
+        view.setEnabled(enabled);
+        view.setAlpha(enabled ? 1f : 0.56f);
+        view.setContentDescription(topic.info.name);
+      }
       // The row stands for a topic: no preview of the whole chat on hold
       view.setPreviewChatId(null, 0, null);
       if (oldRow != null) {

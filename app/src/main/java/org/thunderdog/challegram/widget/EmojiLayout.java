@@ -121,6 +121,7 @@ public class EmojiLayout extends FrameLayoutFix implements ViewPager.OnPageChang
   private int emojiSectionsSize = 0;
 
   public void clearRecentStickers () {
+    if (topicIconPicker) return;
     if (themeProvider != null && mediaSectionsView.hasRecents()) {
       themeProvider.showOptions(null, new int[] {R.id.btn_done, R.id.btn_cancel}, new String[] {
         Lang.getString(animatedEmojiOnly ? R.string.ClearRecentEmojiStatuses : R.string.ClearRecentStickers),
@@ -283,6 +284,15 @@ public class EmojiLayout extends FrameLayoutFix implements ViewPager.OnPageChang
   public void initWithEmojiStatus (ViewController<?> context, @NonNull Listener listener, @Nullable ViewController<?> themeProvider) {
     initWithMediasEnabled(context, false, true, listener, themeProvider, false, false);
   }
+
+  private boolean topicIconPicker;
+
+  public void initForTopicIcon (ViewController<?> context, @NonNull Listener listener) {
+    topicIconPicker = true;
+    initWithEmojiStatus(context, listener, context);
+  }
+
+  public boolean isTopicIconPicker () { return topicIconPicker; }
 
   public void initWithMediasEnabled (ViewController<?> context, boolean allowMedia, @NonNull Listener listener, @Nullable ViewController<?> themeProvider, boolean useDarkMode) {
     initWithMediasEnabled(context, allowMedia, false, listener, themeProvider, useDarkMode, false);
@@ -635,6 +645,11 @@ public class EmojiLayout extends FrameLayoutFix implements ViewPager.OnPageChang
   }
 
   public boolean setEmojiStatus (View view, TGStickerObj sticker, long expirationDate) {
+    if (topicIconPicker) {
+      if (listener == null || sticker.getCustomEmojiId() == 0) return false;
+      listener.onEnterCustomEmoji(sticker);
+      return true;
+    }
     return listener != null && listener.onSetEmojiStatus(view, sticker, new TdApi.EmojiStatus(new TdApi.EmojiStatusTypeCustomEmoji(sticker.getCustomEmojiId()), (int) expirationDate));
   }
 

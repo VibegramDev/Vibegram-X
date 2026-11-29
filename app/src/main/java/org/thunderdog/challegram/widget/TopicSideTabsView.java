@@ -105,6 +105,10 @@ public class TopicSideTabsView extends RecyclerView {
 
   public interface Listener {
     void onTabClick (int position);
+
+    default boolean onTabLongClick (int position) {
+      return false;
+    }
   }
 
   private final List<Tab> tabs = new ArrayList<>();
@@ -222,6 +226,10 @@ public class TopicSideTabsView extends RecyclerView {
         if (position != NO_POSITION) {
           listener.onTabClick(position);
         }
+      });
+      view.setOnLongClickListener(v -> {
+        int position = holder.getBindingAdapterPosition();
+        return position != NO_POSITION && listener.onTabLongClick(position);
       });
       return holder;
     }
