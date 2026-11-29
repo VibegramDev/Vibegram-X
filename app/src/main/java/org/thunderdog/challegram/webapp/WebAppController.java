@@ -19,8 +19,12 @@ package org.thunderdog.challegram.webapp;
 
 import android.annotation.SuppressLint;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ProviderInfo;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -33,6 +37,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.InsetDrawable;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Process;
 import android.os.SystemClock;
 import android.text.TextUtils;
 import android.util.TypedValue;
@@ -1941,19 +1946,41 @@ public class WebAppController extends ViewController<WebAppController.Args> impl
       ValueCallback<Uri[]> callback = fileChooserCallback;
       fileChooserCallback = null;
       Uri[] result = null;
-      if (resultCode == android.app.Activity.RESULT_OK && data != null) {
-        if (data.getClipData() != null) {
-          int count = data.getClipData().getItemCount();
+      if (resultCode == android.app.Activity.RESULT_OK && data != null &&
+          (data.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0) {
+        ClipData clip = data.getClipData();
+        if (clip != null && clip.getItemCount() > 0) {
+          int count = clip.getItemCount();
           result = new Uri[count];
           for (int i = 0; i < count; i++) {
-            result[i] = data.getClipData().getItemAt(i).getUri();
+            Uri uri = clip.getItemAt(i).getUri();
+            if (!readablePickerUri(uri)) {
+              result = null;
+              break;
+            }
+            result[i] = uri;
           }
-        } else if (data.getData() != null) {
-          result = new Uri[] {data.getData()};
+        } else if (clip == null) {
+          Uri uri = data.getData();
+          if (readablePickerUri(uri)) {
+            result = new Uri[] {uri};
+          }
         }
       }
       callback.onReceiveValue(result);
     }
+  }
+
+  private boolean readablePickerUri (@Nullable Uri uri) {
+    // The picker can be a third-party activity. Never use the app's own file access for its result.
+    if (uri == null || !ContentResolver.SCHEME_CONTENT.equals(uri.getScheme()) || uri.getAuthority() == null) {
+      return false;
+    }
+    Context context = context();
+    ProviderInfo provider = context.getPackageManager().resolveContentProvider(uri.getAuthority(), 0);
+    return provider != null && provider.applicationInfo.uid != Process.myUid() &&
+      context.checkUriPermission(uri, Process.myPid(), Process.myUid(), Intent.FLAG_GRANT_READ_URI_PERMISSION) ==
+        PackageManager.PERMISSION_GRANTED;
   }
 
   @Override
