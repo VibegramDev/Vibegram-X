@@ -29,7 +29,6 @@ import java.util.Comparator;
 import java.util.List;
 
 import me.vkryl.core.lambda.Filter;
-import me.vkryl.core.lambda.RunnableBool;
 import me.vkryl.core.lambda.RunnableData;
 import me.vkryl.core.lambda.RunnableInt;
 import me.vkryl.core.reference.ReferenceList;
@@ -69,21 +68,29 @@ public final class TdlibChatList implements Comparator<TdlibChatList.Entry> {
   @IntDef({
     State.END_NOT_REACHED,
     State.LOADING,
-    State.END_REACHED
+    State.END_REACHED,
+    State.LOAD_FAILED
   })
   public @interface State {
     int END_NOT_REACHED = 0;
     int LOADING = 1;
     int END_REACHED = 2;
+    int LOAD_FAILED = 3;
+  }
+
+  public enum LoadResult {
+    PAGE,
+    END,
+    ERROR
   }
 
   private final Tdlib tdlib;
   private final TdApi.ChatList chatList;
   private final ArrayList<Entry> list = new ArrayList<>();
-  private final List<Runnable> onLoadMore = new ArrayList<>();
+  private final List<RunnableData<LoadResult>> onLoadMore = new ArrayList<>();
   private final List<RunnableData<TdApi.Chat>> perChatCallbacks = new ArrayList<>();
 
-  private @State int state = State.END_NOT_REACHED;
+  private volatile @State int state = State.END_NOT_REACHED;
 
   private final RuntimeException origin;
 
@@ -126,7 +133,11 @@ public final class TdlibChatList implements Comparator<TdlibChatList.Entry> {
   // State API
 
   public boolean canLoad () {
-    return state == State.END_NOT_REACHED;
+    return state == State.END_NOT_REACHED || hasLoadFailed();
+  }
+
+  public boolean hasLoadFailed () {
+    return state == State.LOAD_FAILED;
   }
 
   public TdApi.ChatList chatList () {
@@ -299,7 +310,13 @@ public final class TdlibChatList implements Comparator<TdlibChatList.Entry> {
           }
           return;
         }
-        loadMore(desiredCount - count, this);
+        loadPage(desiredCount - count, result -> {
+          if (result == LoadResult.PAGE) {
+            run();
+          } else if (after != null) {
+            after.run();
+          }
+        });
       }
     };
     act.run();
@@ -307,13 +324,17 @@ public final class TdlibChatList implements Comparator<TdlibChatList.Entry> {
 
   @AnyThread
   public void loadMore (int limit, @Nullable Runnable after) {
+    loadPage(limit, after != null ? result -> after.run() : null);
+  }
+
+  private void loadPage (int limit, @Nullable RunnableData<LoadResult> after) {
     if (!tdlib.inTdlibThread()) {
-      tdlib.runOnTdlibThread(() -> loadMore(limit, after));
+      tdlib.runOnTdlibThread(() -> loadPage(limit, after));
       return;
     }
-    if (state == State.END_REACHED) {
+    if (isEndReached()) {
       if (after != null) {
-        after.run();
+        after.runWithData(LoadResult.END);
       }
       return;
     }
@@ -327,24 +348,24 @@ public final class TdlibChatList implements Comparator<TdlibChatList.Entry> {
     tdlib.send(new TdApi.LoadChats(chatList, limit), loadHandler());
   }
 
+  // PAGE is progress; END and ERROR both finish the traversal.
   @AnyThread
-  public void loadAll (@NonNull RunnableData<TdApi.Chat> perChatCallback, @Nullable RunnableBool after) {
+  public void loadAll (@NonNull RunnableData<TdApi.Chat> perChatCallback, @Nullable RunnableData<LoadResult> after) {
     if (!tdlib.inTdlibThread()) {
       tdlib.runOnTdlibThread(() -> loadAll(perChatCallback, after));
       return;
     }
-    Runnable act = new Runnable() {
+    RunnableData<LoadResult> act = new RunnableData<LoadResult>() {
       @Override
-      public void run () {
-        boolean endReached = isEndReached();
-        if (endReached) {
+      public void runWithData (LoadResult result) {
+        if (result != LoadResult.PAGE) {
           perChatCallbacks.remove(perChatCallback);
         }
         if (after != null) {
-          after.runWithBool(endReached);
+          after.runWithData(result);
         }
-        if (!endReached) {
-          loadMore(100, this);
+        if (result == LoadResult.PAGE) {
+          loadPage(100, this);
         }
       }
     };
@@ -352,7 +373,7 @@ public final class TdlibChatList implements Comparator<TdlibChatList.Entry> {
       perChatCallback.runWithData(entry.chat);
     }
     perChatCallbacks.add(perChatCallback);
-    loadMore(100, act);
+    loadPage(100, act);
   }
 
   // List utils
@@ -452,14 +473,19 @@ public final class TdlibChatList implements Comparator<TdlibChatList.Entry> {
       handler  = new Tdlib.CancellableResultHandler<>() {
         @Override
         public void act (TdApi.Ok result, @Nullable TdApi.Error error) {
-          boolean endReached = error != null && error.code == 404;
-          setState(endReached ? State.END_REACHED : State.END_NOT_REACHED);
-          if (!onLoadMore.isEmpty()) {
-            List<Runnable> callbacks = new ArrayList<>(onLoadMore);
-            onLoadMore.clear();
-            for (Runnable runnable : callbacks) {
-              runnable.run();
-            }
+          cancelLoadHandler();
+          LoadResult status = error == null ? LoadResult.PAGE :
+            error.code == 404 ? LoadResult.END : LoadResult.ERROR;
+          // State listeners may start the next request; don't drain its callbacks here.
+          List<RunnableData<LoadResult>> callbacks = new ArrayList<>(onLoadMore);
+          onLoadMore.clear();
+          setState(switch (status) {
+            case PAGE -> State.END_NOT_REACHED;
+            case END -> State.END_REACHED;
+            case ERROR -> State.LOAD_FAILED;
+          });
+          for (RunnableData<LoadResult> callback : callbacks) {
+            callback.runWithData(status);
           }
         }
       };

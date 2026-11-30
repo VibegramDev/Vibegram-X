@@ -1992,7 +1992,7 @@ public class ChatsController extends TelegramViewController<ChatsController.Argu
             }
           });
         }
-      }, isFinal -> tdlib.ui().post(() -> after.runWithBool(isFinal)), true);
+      }, result -> tdlib.ui().post(() -> after.runWithBool(result != TdlibChatList.LoadResult.PAGE)));
     } else {
       after.runWithBool(true);
     }
@@ -2426,6 +2426,10 @@ public class ChatsController extends TelegramViewController<ChatsController.Argu
     super.onActivityResume();
     if (spinnerView != null) {
       spinnerView.attach();
+    }
+    // An empty list can't trigger a retry by scrolling.
+    if (list != null && list.hasLoadFailed()) {
+      requestLoadMore();
     }
   }
 

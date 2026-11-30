@@ -116,7 +116,7 @@ public class Test {
           if (chat.lastMessage != null) {
             tdlib.sendFakeUpdate(new TdApi.UpdateChatAction(chat.id, null, chat.lastMessage.senderId, action));
           }
-        }, null, false);
+        }, null);
         return true;
       }
     });

@@ -915,15 +915,15 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
         });
       }
     };
-    RunnableBool onEndCallback = isFinal -> {
-      if (isFinal && remaining.decrementAndGet() == 0) {
+    RunnableData<TdlibChatList.LoadResult> onComplete = result -> {
+      if (result != TdlibChatList.LoadResult.PAGE && remaining.decrementAndGet() == 0) {
         if (closingCount.get() == 0) {
           U.run(after);
         }
       }
     };
-    chatList(ChatPosition.CHAT_LIST_MAIN).loadAll(perChatCallback, onEndCallback);
-    chatList(ChatPosition.CHAT_LIST_ARCHIVE).loadAll(perChatCallback, onEndCallback);
+    chatList(ChatPosition.CHAT_LIST_MAIN).loadAll(perChatCallback, onComplete);
+    chatList(ChatPosition.CHAT_LIST_ARCHIVE).loadAll(perChatCallback, onComplete);
   }
 
   void cleanupUnauthorizedData (@Nullable Runnable after) {
@@ -1884,14 +1884,14 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
       if (read) {
         readChatsCount.incrementAndGet();
       }
-    }, isFinal -> {
-      if (isFinal && after != null) {
+    }, result -> {
+      if (result == TdlibChatList.LoadResult.END && after != null) {
         after.runWithInt(readChatsCount.get());
       }
-    }, false);
+    });
   }
 
-  public void getAllChats (@NonNull TdApi.ChatList chatList, @NonNull RunnableData<TdApi.Chat> perChatCallback, @Nullable RunnableBool after, boolean callMiddle) {
+  public void getAllChats (@NonNull TdApi.ChatList chatList, @NonNull RunnableData<TdApi.Chat> perChatCallback, @Nullable RunnableData<TdlibChatList.LoadResult> after) {
     chatList(chatList).loadAll(perChatCallback, after);
   }
 

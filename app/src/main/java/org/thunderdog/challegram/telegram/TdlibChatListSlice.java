@@ -110,6 +110,10 @@ public final class TdlibChatListSlice implements Destroyable {
     return displayCount < loadedCount() || sourceList.canLoad();
   }
 
+  public boolean hasLoadFailed () {
+    return sourceList.hasLoadFailed();
+  }
+
   public boolean isEndReached () {
     return displayCount == loadedCount() && sourceList.isEndReached();
   }
