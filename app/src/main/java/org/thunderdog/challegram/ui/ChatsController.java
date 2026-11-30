@@ -1992,7 +1992,7 @@ public class ChatsController extends TelegramViewController<ChatsController.Argu
             }
           });
         }
-      }, isFinal -> tdlib.ui().post(() -> after.runWithBool(isFinal)), true);
+      }, result -> tdlib.ui().post(() -> after.runWithBool(result != TdlibChatList.LoadResult.PAGE)));
     } else {
       after.runWithBool(true);
     }
@@ -2427,6 +2427,10 @@ public class ChatsController extends TelegramViewController<ChatsController.Argu
     if (spinnerView != null) {
       spinnerView.attach();
     }
+    // An empty list can't trigger a retry by scrolling.
+    if (list != null && list.hasLoadFailed()) {
+      requestLoadMore();
+    }
   }
 
   // Placeholder
@@ -2789,6 +2793,9 @@ public class ChatsController extends TelegramViewController<ChatsController.Argu
       for (TGChat chat : chats) {
         chat.performDestroy();
       }
+    }
+    if (chatsView != null) {
+      chatsView.setAdapter(null);
     }
     Settings.instance().removeChatListModeListener(this);
     tdlib.settings().removeUserPreferenceChangeListener(this);

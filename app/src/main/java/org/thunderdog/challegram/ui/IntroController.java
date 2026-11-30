@@ -1150,6 +1150,12 @@ public class IntroController extends ViewController<Void> implements GLSurfaceVi
   private BoolAnimator progressAnimator, continueAnimator;
 
   public String getString (int resId) {
+    if (resId == R.string.Page1Title) {
+      return BuildConfig.PROJECT_NAME;
+    }
+    if (resId == R.string.vg_IntroClientDisclosure) {
+      return Lang.getLocalString(displayLanguage.packInfo, resId);
+    }
     return Lang.getString(displayLanguage.packInfo, resId);
   }
 
@@ -1354,8 +1360,6 @@ public class IntroController extends ViewController<Void> implements GLSurfaceVi
     return new int[] {
       R.string.StartMessaging,
 
-      R.string.Page1Title,
-      R.string.Page1Message,
       R.string.Page2Title,
       R.string.Page2Message,
       R.string.Page3Title,
@@ -1370,9 +1374,7 @@ public class IntroController extends ViewController<Void> implements GLSurfaceVi
   }
 
   private static boolean belongsToIntro (@StringRes int res) {
-    return res == R.string.Page1Title ||
-      res == R.string.Page1Message ||
-      res == R.string.Page2Title ||
+    return res == R.string.Page2Title ||
       res == R.string.Page2Message ||
       res == R.string.Page3Title ||
       res == R.string.Page3Message ||
@@ -1386,14 +1388,14 @@ public class IntroController extends ViewController<Void> implements GLSurfaceVi
 
   private static int getTitleString (int position, boolean isDesc) {
     switch (position) {
-      case 0: return isDesc ? R.string.Page1Message : R.string.Page1Title;
+      case 0: return isDesc ? R.string.vg_IntroClientDisclosure : R.string.Page1Title;
       case 1: return isDesc ? R.string.Page2Message : R.string.Page2Title;
       case 2: return isDesc ? R.string.Page3Message : R.string.Page3Title;
       case 3: return isDesc ? R.string.Page4Message : R.string.Page4Title;
       case 4: return isDesc ? R.string.Page5Message : R.string.Page5Title;
       case 5: return isDesc ? R.string.Page6Message : R.string.Page6Title;
     }
-    return isDesc ? R.string.Page1Message : R.string.Page1Title;
+    return isDesc ? R.string.vg_IntroClientDisclosure : R.string.Page1Title;
   }
 
   private CharSequence[] descs = new CharSequence[6];

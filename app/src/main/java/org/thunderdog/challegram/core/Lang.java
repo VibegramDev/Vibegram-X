@@ -392,6 +392,11 @@ public class Lang {
     return languagePackInfo != null ? getLanguageResources(languagePackInfo).resources : UI.getResources();
   }
 
+  /** Reads a packaged translation in the selected app language, without a cloud lookup. */
+  public static String getLocalString (@Nullable TdApi.LanguagePackInfo languagePackInfo, @StringRes int resId) {
+    return getAndroidResources(languagePackInfo).getString(resId);
+  }
+
   private static boolean isLocalKey (@NonNull TdApi.LanguagePackInfo languagePackInfo, String key) {
     return getLanguageResources(languagePackInfo).localKeys.contains(key);
   }
