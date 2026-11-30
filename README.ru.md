@@ -5,7 +5,7 @@
 <h1 align="center">Vibegram X</h1>
 
 <p align="center">
-  Клиент Telegram для Android на основе <a href="https://github.com/TGX-Android/Telegram-X">Telegram X</a>.<br>
+  Неофициальный клиент на базе <a href="https://github.com/TGX-Android/Telegram-X">Telegram X</a>. Использует <a href="https://core.telegram.org/api">API Telegram</a>.<br>
   <i>make Telegram great again</i>
 </p>
 

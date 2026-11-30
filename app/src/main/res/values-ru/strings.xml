@@ -3,6 +3,7 @@
      (values-ru with the Russian pack), not in the system locale. -->
 <!-- _few and _many are Russian plural forms read by Lang.getBuiltinStringPluralized(): English values have only _one and _other -->
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="ExtraTranslation">
+  <string name="vg_IntroClientDisclosure">Неофициальный клиент на базе Telegram X. Использует API Telegram.</string>
   <string name="ChatFoldersPositionSide">Сбоку</string>
   <string name="ChatFoldersPositionBelowSearch">Под поиском</string>
   <string name="TabletFoldersSide">Планшет: папки сбоку</string>

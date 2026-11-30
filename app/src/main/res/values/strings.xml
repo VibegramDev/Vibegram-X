@@ -3,6 +3,7 @@
   <string name="language_continueInLanguage">Continue in English</string>
 
   <string name="Page1Title">Vibegram X</string>
+  <string name="vg_IntroClientDisclosure">Unofficial client based on Telegram X. Uses the Telegram API.</string>
   <string name="Page2Title">Fast</string>
   <string name="Page3Title">Free</string>
   <string name="Page4Title">Powerful</string>
