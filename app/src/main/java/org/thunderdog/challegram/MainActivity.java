@@ -156,9 +156,15 @@ public class MainActivity extends BaseActivity implements GlobalAccountListener,
 
     tempSavedInstanceState = savedInstanceState;
     Intent intent = getIntent();
-    if (intent != null && (savedInstanceState != null ||
-      (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0)) {
-      Intents.removeNotificationIntentToken(intent);
+    if (intent != null) {
+      final boolean fromHistory = (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
+      if (savedInstanceState != null || fromHistory) {
+        Intents.removeNotificationIntentToken(intent);
+      }
+      if (fromHistory || (savedInstanceState != null && savedInstanceState.getBoolean(KEY_INTENT_HANDLED))) {
+        // Android may recreate the activity with the already handled task launch intent.
+        intent.setAction(null);
+      }
     }
 
     Crash crash = TdlibManager.instance().getRecoveryCrashInfo();
@@ -1352,12 +1358,18 @@ public class MainActivity extends BaseActivity implements GlobalAccountListener,
     return BUNDLE_ITEM_PREFIX + index;
   }
 
+  private static final String KEY_INTENT_HANDLED = "intent_handled";
+
   @Override
   public void onSaveInstanceState (Bundle outState) {
     if (outState == null) {
       super.onSaveInstanceState(null);
       return;
     }
+
+    Intent intent = getIntent();
+    boolean intentHandled = intent == null || StringUtils.isEmpty(intent.getAction());
+    outState.putBoolean(KEY_INTENT_HANDLED, intentHandled);
 
     int stackSize = navigation != null ? navigation.getStackSize() : 0;
     if (stackSize > 1) {
