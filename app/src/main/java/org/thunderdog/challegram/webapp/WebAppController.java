@@ -647,6 +647,9 @@ public class WebAppController extends ViewController<WebAppController.Args> impl
       targetPosition == POSITION_COMPACT) {
       animatePosition(POSITION_EXPANDED);
     }
+    if (wasKeyboardVisible != isKeyboardVisible() && isFullscreen && isPageLoaded) {
+      sendSafeArea();
+    }
   }
 
   private boolean isKeyboardVisible () {
@@ -663,12 +666,23 @@ public class WebAppController extends ViewController<WebAppController.Args> impl
   private void updatePositions (int width, int height) {
     final int headerHeight = HeaderView.getSize(false);
     final boolean isLandscape = width > height;
-    bottomPadding = Math.max(insets.bottom, insetsWithoutIme.bottom + getTabsHeight());
+    bottomPadding = isPageUnderNavigationBar() ? 0 :
+      Math.max(insets.bottom, insetsWithoutIme.bottom + getTabsHeight());
     final int available = height - bottomPadding;
     expandedTop = insets.top + headerHeight - Screen.dp(HANDLE_AREA);
     compactTop = Math.max(expandedTop, isLandscape ? available / 3.5f : available / 5f * 2f);
     fullscreenTop = -Screen.dp(HANDLE_AREA);
     hiddenTop = height + Screen.dp(HANDLE_AREA);
+  }
+
+  /**
+   * In fullscreen the page goes under the navigation bar, as in the official client, and gets its
+   * height as the bottom safe area. The buttons, the keyboard and the strip of minimized apps keep
+   * the page above them.
+   */
+  private boolean isPageUnderNavigationBar () {
+    return isFullscreen && !isKeyboardVisible() && buttonsView.getTargetHeight() == 0 &&
+      getTabsHeight() == 0;
   }
 
   private float getPositionTop (int position) {
@@ -1302,13 +1316,12 @@ public class WebAppController extends ViewController<WebAppController.Args> impl
 
   void sendSafeArea () {
     JSONObject payload = new JSONObject();
-    boolean hasBottomInset = !isKeyboardVisible() && buttonsView.getTargetHeight() == 0;
     try {
       payload.put("left", isFullscreen ? insets.left / Screen.density() : 0);
       payload.put("top", isFullscreen ? insets.top / Screen.density() : 0);
       payload.put("right", isFullscreen ? insets.right / Screen.density() : 0);
       payload.put("bottom",
-        isFullscreen && hasBottomInset ? insetsWithoutIme.bottom / Screen.density() : 0);
+        isPageUnderNavigationBar() ? insetsWithoutIme.bottom / Screen.density() : 0);
     } catch (JSONException ignored) {
       // Constant keys and numbers.
     }
