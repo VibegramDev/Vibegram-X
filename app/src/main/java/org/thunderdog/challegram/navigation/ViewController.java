@@ -115,7 +115,6 @@ import org.thunderdog.challegram.widget.CustomTextView;
 import org.thunderdog.challegram.widget.EmojiTextView;
 import org.thunderdog.challegram.widget.ForceTouchView;
 import org.thunderdog.challegram.widget.InfiniteRecyclerView;
-import org.thunderdog.challegram.widget.MainNavigationBar;
 import org.thunderdog.challegram.widget.MaterialEditText;
 import org.thunderdog.challegram.widget.MaterialEditTextGroup;
 import org.thunderdog.challegram.widget.M3StateLayerDrawable;
@@ -1253,23 +1252,9 @@ public abstract class ViewController<T> implements Future<View>, ThemeChangeList
     return false;
   }
 
-  /** The screen shows the button of minimized mini apps among its own floating buttons (a chat). */
-  public boolean hasOwnMiniAppsButton () {
-    return false;
-  }
-
-  /** The dock of the screen: the button of minimized mini apps stands at its start. */
+  /** The dock of the screen: the button of minimized mini apps stands next to it, none without. */
   public @Nullable View getMiniAppsDock () {
-    NavigationController navigation = navigationController();
-    return isTopLevelDestination() && navigation != null ? navigation.getPersistentBarDock() : null;
-  }
-
-  /**
-   * Space above the system inset that the floating button of minimized mini apps in the bottom end
-   * corner leaves free: the floating container at the bottom of the screen, 0 when it is free.
-   */
-  public int getMiniAppsButtonInset () {
-    return hasBottomScrim() ? MainNavigationBar.getBarTotalHeight() : 0;
+    return null;
   }
 
   protected void onBottomInsetChanged (int extraBottomInset, int extraBottomInsetWithoutIme, boolean isImeInset) {

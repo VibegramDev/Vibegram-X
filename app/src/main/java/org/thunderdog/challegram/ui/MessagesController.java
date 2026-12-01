@@ -7444,11 +7444,6 @@ public class MessagesController extends ViewController<MessagesController.Argume
     }
   };
 
-  @Override
-  public boolean hasOwnMiniAppsButton () {
-    return true;
-  }
-
   private void updateMiniAppsButton (boolean animated) {
     int count = isInForceTouchMode() ? 0 : WebAppTabs.count(tdlib.id());
     if (count > 0) {

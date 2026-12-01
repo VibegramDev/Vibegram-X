@@ -818,8 +818,6 @@ public class NavigationController implements Future<View>, ThemeChangeListener, 
     void onSystemInsetChanged ();
     /** Space a section needs at the bottom to scroll its last item above the bar (without the system inset). */
     int getSectionNavigationInset ();
-    /** The dock with room for the button of minimized mini apps next to it, null without it. */
-    @Nullable View getDock ();
   }
 
   private @Nullable PersistentBarHost persistentBarHost;
@@ -833,11 +831,6 @@ public class NavigationController implements Future<View>, ThemeChangeListener, 
     if (this.persistentBarHost == host) {
       this.persistentBarHost = null;
     }
-  }
-
-  /** The dock shown over the dock sections, see {@link PersistentBarHost#getDock()}. */
-  public @Nullable View getPersistentBarDock () {
-    return persistentBarHost != null && !isTabletSplit() ? persistentBarHost.getDock() : null;
   }
 
   /** Layer above the screens and below the app bar; it doesn't take touches itself. */
@@ -862,7 +855,7 @@ public class NavigationController implements Future<View>, ThemeChangeListener, 
       // The section's FAB stands above the bar, as on the chat list (16dp between them).
       boolean aboveBar = !isTabletSplit() && target.isTopLevelDestination();
       persistentBarFabOffset = aboveBar ? getPersistentBarFabOffset() : 0;
-      floatingButton.setExtraBottomOffset(persistentBarFabOffset + miniAppsButtonOffset);
+      floatingButton.setExtraBottomOffset(persistentBarFabOffset);
     }
   }
 
@@ -2344,20 +2337,9 @@ public class NavigationController implements Future<View>, ThemeChangeListener, 
   }
 
   private int bottomInset, bottomInsetWithoutIme;
-  private int miniAppsButtonOffset;
 
   public int getBottomInsetWithoutIme () {
     return bottomInsetWithoutIme;
-  }
-
-  /** The button of minimized mini apps takes the bottom end corner: the FAB goes above it. */
-  public void setMiniAppsButtonOffset (int offset) {
-    if (this.miniAppsButtonOffset != offset) {
-      this.miniAppsButtonOffset = offset;
-      if (floatingButton != null) {
-        floatingButton.setExtraBottomOffset(persistentBarFabOffset + offset);
-      }
-    }
   }
 
   public void applyBottomInset (ViewController<?> controller) {

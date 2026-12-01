@@ -335,7 +335,7 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
     return !isTabletNavigationBar();
   }
 
-  // Minimized mini apps: their button at the start of the dock, both centered together
+  // Minimized mini apps: their button at the end of the dock, both centered together
 
   private final BoolAnimator miniAppsDockShift = new BoolAnimator(0,
     (id, factor, fraction, callee) -> applyMiniAppsDockShift(),
@@ -345,10 +345,12 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
       updateMiniAppsDockShift(true);
     }
   };
+  /** A dock section is shown under the dock: the button of minimized apps is only for chats. */
+  private boolean isDockOverSection;
 
   /** The centered dock and the button of minimized mini apps beside it fit into the screen. */
   private boolean hasRoomForMiniAppsButton () {
-    if (navigationBar == null || !isDockStyle() || isDockChipsInline()) {
+    if (navigationBar == null || !isDockStyle() || isDockChipsInline() || isDockOverSection) {
       return false;
     }
     View parent = (View) navigationBar.getParent();
@@ -366,22 +368,13 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
     if (navigationBar != null) {
       float shift = (MainNavigationBar.getBarHeight() + MainNavigationBar.getDockButtonGap()) / 2f;
       float factor = miniAppsDockShift.getFloatValue();
-      navigationBar.setTranslationX(shift * factor * (Lang.rtl() ? -1 : 1));
+      navigationBar.setTranslationX(shift * factor * (Lang.rtl() ? 1 : -1));
     }
   }
 
   @Override
   public @Nullable View getMiniAppsDock () {
     return hasRoomForMiniAppsButton() ? navigationBar : null;
-  }
-
-  /** Without room beside the dock the button of minimized mini apps stands above it. */
-  @Override
-  public int getMiniAppsButtonInset () {
-    if (navigationBar == null || !isDockStyle()) {
-      return super.getMiniAppsButtonInset();
-    }
-    return MainNavigationBar.getBarTotalHeight() + (displayTabsAtBottom() ? getHeaderHeight() : 0);
   }
 
   @Override
@@ -1672,6 +1665,11 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
   private final NavigationController.PersistentBarHost persistentBarHost = new NavigationController.PersistentBarHost() {
     @Override
     public void onNavigationTarget (ViewController<?> target) {
+      boolean isDockOverSection = target != MainController.this && target.isTopLevelDestination();
+      if (MainController.this.isDockOverSection != isDockOverSection) {
+        MainController.this.isDockOverSection = isDockOverSection;
+        updateMiniAppsDockShift(true);
+      }
       if (!navigationInOverlay) {
         if (target != MainController.this && target.isTopLevelDestination() && !isTabletNavigationBar() && usesPersistentNavigation()) {
           // Back to the single pane (unfolded → folded) with a dock section on top.
@@ -1702,11 +1700,6 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
         return 0;
       }
       return MainNavigationBar.getBarTotalHeight() + Screen.dp(8f);
-    }
-
-    @Override
-    public @Nullable View getDock () {
-      return navigationInOverlay ? getMiniAppsDock() : null;
     }
   };
 

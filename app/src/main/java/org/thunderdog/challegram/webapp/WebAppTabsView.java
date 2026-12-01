@@ -75,11 +75,10 @@ import me.vkryl.android.widget.FrameLayoutFix;
 import me.vkryl.core.MathUtils;
 
 /**
- * Minimized mini apps of the current account: a floating button with their number at the start of
- * the dock (the dock moves aside, so both stay centered together), in the bottom end corner of
- * other screens, above their floating container. Chats show the same button among their own
- * floating buttons. A tap reopens the only app or shows all of them, a long press always shows all
- * of them.
+ * Minimized mini apps of the current account: a floating button with their number at the end of
+ * the dock of the chat list (the dock moves aside, so both stay centered together). Chats show the
+ * same button among their own floating buttons, other screens none. A tap reopens the only app or
+ * shows all of them, a long press always shows all of them.
  */
 @SuppressLint("ViewConstructor")
 public final class WebAppTabsView extends View implements
@@ -180,7 +179,6 @@ public final class WebAppTabsView extends View implements
   private float dockAlpha = 1f;
   private int legacyRightInset, legacyLeftInset, bottomMargin;
   private boolean isContentCovered, isOnScreen, isHidden;
-  private @Nullable ViewController<?> screen;
 
   WebAppTabsView (BaseActivity activity) {
     super(activity);
@@ -277,7 +275,6 @@ public final class WebAppTabsView extends View implements
     ThemeManager.instance().removeThemeListener(this);
     Lang.removeLanguageListener(this);
     getViewTreeObserver().removeOnPreDrawListener(this);
-    setScreen(null);
   }
 
   @Override
@@ -349,20 +346,16 @@ public final class WebAppTabsView extends View implements
   public boolean onPreDraw () {
     NavigationController navigation = activity.navigation();
     ViewController<?> current = navigation != null ? navigation.getCurrentStackItem() : null;
-    setScreen(current);
-    setContentCovered(checkContentCovered());
     View dock = current != null ? current.getMiniAppsDock() : null;
-    if (dock != null && dock.isShown()) {
+    setOnScreen(dock != null && dock.isShown());
+    setContentCovered(checkContentCovered());
+    if (isOnScreen) {
       placeNextToDock(dock);
-    } else {
-      setDockAlpha(1f);
-      setTranslationX(0f);
-      setTranslationY(-getScreenInset(navigation, current));
     }
     return true;
   }
 
-  /** Centered on the dock vertically, at its start; the button fades with it. */
+  /** Centered on the dock vertically, at its end, like the search button of the iOS tab bar. */
   private void placeNextToDock (View dock) {
     View parent = (View) getParent();
     dock.getLocationInWindow(dockLocation);
@@ -370,10 +363,11 @@ public final class WebAppTabsView extends View implements
     final int size = MainNavigationBar.getBarHeight();
     final int gap = MainNavigationBar.getDockButtonGap();
     final float dockLeft = dockLocation[0] - parentLocation[0];
-    final float left = Lang.rtl() ? dockLeft + dock.getWidth() + gap : dockLeft - gap - size;
+    final float left = Lang.rtl() ? dockLeft - gap - size : dockLeft + dock.getWidth() + gap;
     final float centerY = dockLocation[1] - parentLocation[1] + dock.getHeight() / 2f;
     setTranslationX(left - getInset() - getLeft());
     setTranslationY(centerY - (getTop() + getHeight() / 2f));
+    // The dock fades out for the search: the button goes with it
     float alpha = 1f;
     View view = dock;
     while (view != null && view != parent) {
@@ -391,26 +385,10 @@ public final class WebAppTabsView extends View implements
     }
   }
 
-  /** Room the screen keeps at its bottom; the main screen of the tablet split is the left pane. */
-  private static int getScreenInset (
-    @Nullable NavigationController navigation,
-    @Nullable ViewController<?> screen
-  ) {
-    if (screen == null ||
-      (navigation.getTabletDetailScreenLeft() > 0 && navigation.isTabletMaster(screen))) {
-      return 0;
-    }
-    return screen.getMiniAppsButtonInset();
-  }
-
-  private void setScreen (@Nullable ViewController<?> screen) {
-    if (this.screen != screen) {
-      this.screen = screen;
-      boolean isOnScreen = screen != null && !screen.hasOwnMiniAppsButton();
-      if (this.isOnScreen != isOnScreen) {
-        this.isOnScreen = isOnScreen;
-        updateVisibility(true);
-      }
+  private void setOnScreen (boolean isOnScreen) {
+    if (this.isOnScreen != isOnScreen) {
+      this.isOnScreen = isOnScreen;
+      updateVisibility(true);
     }
   }
 
@@ -445,15 +423,6 @@ public final class WebAppTabsView extends View implements
     visibleAnimator.setValue(isVisible, animated);
     if (!isVisible && !animated) {
       setVisibility(View.GONE);
-    }
-    updateMiniAppsButtonOffset(isVisible);
-  }
-
-  /** The FAB of the screen stands above the button. */
-  private void updateMiniAppsButtonOffset (boolean isVisible) {
-    NavigationController navigation = activity.navigation();
-    if (navigation != null) {
-      navigation.setMiniAppsButtonOffset(isVisible ? MainNavigationBar.getBarTotalHeight() : 0);
     }
   }
 

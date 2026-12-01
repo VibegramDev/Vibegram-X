@@ -387,7 +387,7 @@ public class MainNavigationBar extends FrameLayoutFix implements Destroyable {
     return getBarMargin();
   }
 
-  /** Gap between the dock and the button of minimized mini apps at its start. */
+  /** Gap between the dock and the button of minimized mini apps at its end. */
   public static int getDockButtonGap () {
     return Screen.dp(8f);
   }
