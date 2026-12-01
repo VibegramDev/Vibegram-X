@@ -5045,7 +5045,6 @@ public class MessagesController extends ViewController<MessagesController.Argume
     if (topicTabs != null) {
       topicTabs.destroy();
     }
-    WebAppTabs.removeListener(miniAppsListener);
     resetSelectableControl();
 
     discardAttachedFiles(false);
@@ -5157,6 +5156,8 @@ public class MessagesController extends ViewController<MessagesController.Argume
 
     if (destroyInstance || !reuseEnabled) {
       super.destroy();
+      // The instance is reused for the next chat until then, see TdlibUi.openChat
+      WebAppTabs.removeListener(miniAppsListener);
       if (liveLocation != null) {
         liveLocation.destroy();
         liveLocation = null;
