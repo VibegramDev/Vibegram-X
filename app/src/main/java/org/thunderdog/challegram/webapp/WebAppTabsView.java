@@ -27,8 +27,10 @@ import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.text.TextUtils;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewParent;
 import android.view.ViewTreeObserver;
 import android.widget.FrameLayout;
 
@@ -73,10 +75,11 @@ import me.vkryl.android.widget.FrameLayoutFix;
 import me.vkryl.core.MathUtils;
 
 /**
- * Minimized mini apps of the current account: a floating button with their number in the bottom
- * end corner of the app, next to the dock of the main screen and above the floating container of
- * other screens. Chats show the same button among their own floating buttons. A tap reopens the
- * only app or shows all of them, a long press always shows all of them.
+ * Minimized mini apps of the current account: a floating button with their number at the start of
+ * the dock (the dock moves aside, so both stay centered together), in the bottom end corner of
+ * other screens, above their floating container. Chats show the same button among their own
+ * floating buttons. A tap reopens the only app or shows all of them, a long press always shows all
+ * of them.
  */
 @SuppressLint("ViewConstructor")
 public final class WebAppTabsView extends View implements
@@ -170,9 +173,11 @@ public final class WebAppTabsView extends View implements
   private final Paint shadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
   private final RectF rect = new RectF();
   private final Rect rippleBounds = new Rect();
+  private final int[] dockLocation = new int[2], parentLocation = new int[2];
 
   private int accountId = -1;
   private int count;
+  private float dockAlpha = 1f;
   private int legacyRightInset, legacyLeftInset, bottomMargin;
   private boolean isContentCovered, isOnScreen, isHidden;
   private @Nullable ViewController<?> screen;
@@ -346,8 +351,44 @@ public final class WebAppTabsView extends View implements
     ViewController<?> current = navigation != null ? navigation.getCurrentStackItem() : null;
     setScreen(current);
     setContentCovered(checkContentCovered());
-    setTranslationY(-getScreenInset(navigation, current));
+    View dock = current != null ? current.getMiniAppsDock() : null;
+    if (dock != null && dock.isShown()) {
+      placeNextToDock(dock);
+    } else {
+      setDockAlpha(1f);
+      setTranslationX(0f);
+      setTranslationY(-getScreenInset(navigation, current));
+    }
     return true;
+  }
+
+  /** Centered on the dock vertically, at its start; the button fades with it. */
+  private void placeNextToDock (View dock) {
+    View parent = (View) getParent();
+    dock.getLocationInWindow(dockLocation);
+    parent.getLocationInWindow(parentLocation);
+    final int size = MainNavigationBar.getBarHeight();
+    final int gap = MainNavigationBar.getDockButtonGap();
+    final float dockLeft = dockLocation[0] - parentLocation[0];
+    final float left = Lang.rtl() ? dockLeft + dock.getWidth() + gap : dockLeft - gap - size;
+    final float centerY = dockLocation[1] - parentLocation[1] + dock.getHeight() / 2f;
+    setTranslationX(left - getInset() - getLeft());
+    setTranslationY(centerY - (getTop() + getHeight() / 2f));
+    float alpha = 1f;
+    View view = dock;
+    while (view != null && view != parent) {
+      alpha *= view.getAlpha();
+      ViewParent viewParent = view.getParent();
+      view = viewParent instanceof View ? (View) viewParent : null;
+    }
+    setDockAlpha(alpha);
+  }
+
+  private void setDockAlpha (float alpha) {
+    if (this.dockAlpha != alpha) {
+      this.dockAlpha = alpha;
+      applyVisibilityFactor();
+    }
   }
 
   /** Room the screen keeps at its bottom; the main screen of the tablet split is the left pane. */
@@ -458,10 +499,21 @@ public final class WebAppTabsView extends View implements
 
   @Override
   public void onFactorChanged (int id, float factor, float fraction, FactorAnimator callee) {
+    applyVisibilityFactor();
+  }
+
+  private void applyVisibilityFactor () {
+    final float factor = visibleAnimator.getFloatValue();
     final float scale = MathUtils.fromTo(.6f, 1f, factor);
-    setAlpha(MathUtils.clamp(factor));
+    setAlpha(MathUtils.clamp(factor) * dockAlpha);
     setScaleX(scale);
     setScaleY(scale);
+  }
+
+  /** A dock faded out (search) takes the button with it, touches go through then. */
+  @Override
+  public boolean dispatchTouchEvent (MotionEvent event) {
+    return dockAlpha > 0f && super.dispatchTouchEvent(event);
   }
 
   @Override

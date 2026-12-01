@@ -1258,6 +1258,12 @@ public abstract class ViewController<T> implements Future<View>, ThemeChangeList
     return false;
   }
 
+  /** The dock of the screen: the button of minimized mini apps stands at its start. */
+  public @Nullable View getMiniAppsDock () {
+    NavigationController navigation = navigationController();
+    return isTopLevelDestination() && navigation != null ? navigation.getPersistentBarDock() : null;
+  }
+
   /**
    * Space above the system inset that the floating button of minimized mini apps in the bottom end
    * corner leaves free: the floating container at the bottom of the screen, 0 when it is free.

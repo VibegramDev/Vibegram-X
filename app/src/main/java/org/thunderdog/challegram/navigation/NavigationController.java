@@ -818,6 +818,8 @@ public class NavigationController implements Future<View>, ThemeChangeListener, 
     void onSystemInsetChanged ();
     /** Space a section needs at the bottom to scroll its last item above the bar (without the system inset). */
     int getSectionNavigationInset ();
+    /** The dock with room for the button of minimized mini apps next to it, null without it. */
+    @Nullable View getDock ();
   }
 
   private @Nullable PersistentBarHost persistentBarHost;
@@ -831,6 +833,11 @@ public class NavigationController implements Future<View>, ThemeChangeListener, 
     if (this.persistentBarHost == host) {
       this.persistentBarHost = null;
     }
+  }
+
+  /** The dock shown over the dock sections, see {@link PersistentBarHost#getDock()}. */
+  public @Nullable View getPersistentBarDock () {
+    return persistentBarHost != null && !isTabletSplit() ? persistentBarHost.getDock() : null;
   }
 
   /** Layer above the screens and below the app bar; it doesn't take touches itself. */

@@ -149,6 +149,7 @@ import org.thunderdog.challegram.widget.PopupLayout;
 import org.thunderdog.challegram.widget.ShadowView;
 import org.thunderdog.challegram.widget.SnackBar;
 import org.thunderdog.challegram.widget.ViewPager;
+import org.thunderdog.challegram.webapp.WebAppTabs;
 
 import java.io.BufferedReader;
 import java.io.InputStream;
@@ -334,16 +335,51 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
     return !isTabletNavigationBar();
   }
 
-  /** The button of minimized mini apps stands next to the centered dock, above it without room. */
-  @Override
-  public int getMiniAppsButtonInset () {
+  // Minimized mini apps: their button at the start of the dock, both centered together
+
+  private final BoolAnimator miniAppsDockShift = new BoolAnimator(0,
+    (id, factor, fraction, callee) -> applyMiniAppsDockShift(),
+    AnimatorUtils.DECELERATE_INTERPOLATOR, 180L);
+  private final WebAppTabs.Listener miniAppsListener = accountId -> {
+    if (accountId == tdlib.id()) {
+      updateMiniAppsDockShift(true);
+    }
+  };
+
+  /** The centered dock and the button of minimized mini apps beside it fit into the screen. */
+  private boolean hasRoomForMiniAppsButton () {
     if (navigationBar == null || !isDockStyle() || isDockChipsInline()) {
-      return super.getMiniAppsButtonInset();
+      return false;
     }
     View parent = (View) navigationBar.getParent();
-    int side = parent != null ? (parent.getWidth() - navigationBar.getWidth()) / 2 : 0;
-    if (side >= MainNavigationBar.getBarHeight() + MainNavigationBar.getBarMargin() * 2) {
-      return 0;
+    int groupWidth = navigationBar.getCompactBarWidth() + MainNavigationBar.getDockButtonGap() +
+      MainNavigationBar.getBarHeight() + MainNavigationBar.getBarMargin() * 2;
+    return parent != null && groupWidth <= parent.getWidth();
+  }
+
+  private void updateMiniAppsDockShift (boolean animated) {
+    miniAppsDockShift.setValue(WebAppTabs.count(tdlib.id()) > 0 && hasRoomForMiniAppsButton(),
+      animated && navigationBar != null && navigationBar.isShown());
+  }
+
+  private void applyMiniAppsDockShift () {
+    if (navigationBar != null) {
+      float shift = (MainNavigationBar.getBarHeight() + MainNavigationBar.getDockButtonGap()) / 2f;
+      float factor = miniAppsDockShift.getFloatValue();
+      navigationBar.setTranslationX(shift * factor * (Lang.rtl() ? -1 : 1));
+    }
+  }
+
+  @Override
+  public @Nullable View getMiniAppsDock () {
+    return hasRoomForMiniAppsButton() ? navigationBar : null;
+  }
+
+  /** Without room beside the dock the button of minimized mini apps stands above it. */
+  @Override
+  public int getMiniAppsButtonInset () {
+    if (navigationBar == null || !isDockStyle()) {
+      return super.getMiniAppsButtonInset();
     }
     return MainNavigationBar.getBarTotalHeight() + (displayTabsAtBottom() ? getHeaderHeight() : 0);
   }
@@ -406,7 +442,11 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
     addThemeInvalidateListener(navigationScrim);
     contentView.addView(navigationScrim);
     contentView.addView(navigationBar);
-    navigationBar.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> navigationScrim.invalidate());
+    navigationBar.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+      navigationScrim.invalidate();
+      updateMiniAppsDockShift(false);
+    });
+    WebAppTabs.addListener(miniAppsListener);
     checkNavigationBarLayout();
 
     makeStartupChecks();
@@ -1663,6 +1703,11 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
       }
       return MainNavigationBar.getBarTotalHeight() + Screen.dp(8f);
     }
+
+    @Override
+    public @Nullable View getDock () {
+      return navigationInOverlay ? getMiniAppsDock() : null;
+    }
   };
 
   /** Item of the screen being shown while the bar is over the sections (the stack changes only after transitions). */
@@ -1824,6 +1869,7 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
   @Override
   public void destroy () {
     super.destroy();
+    WebAppTabs.removeListener(miniAppsListener);
     tdlib.listeners().removeOptionListener(this);
     context().appUpdater().removeListener(this);
     tdlib.context().global().removeCountersListener(this);

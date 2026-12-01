@@ -387,6 +387,11 @@ public class MainNavigationBar extends FrameLayoutFix implements Destroyable {
     return getBarMargin();
   }
 
+  /** Gap between the dock and the button of minimized mini apps at its start. */
+  public static int getDockButtonGap () {
+    return Screen.dp(8f);
+  }
+
   /** Full corner radius: half of the bar height (pill), concentric with the vertically centered indicator. */
   public static float getBarRadius () {
     return Screen.dp(BAR_ICON_CENTER_Y);
