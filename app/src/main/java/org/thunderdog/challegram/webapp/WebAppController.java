@@ -914,6 +914,7 @@ public class WebAppController extends ViewController<WebAppController.Args> impl
     final float iconScale = MathUtils.fromTo(1f, PILL_ICON_SCALE, fullscreen);
     closeButton.setScaleX(iconScale);
     closeButton.setScaleY(iconScale);
+    closeButton.setContainerVisibility(1f - fullscreen);
     minimizeButton.setScaleX(iconScale);
     minimizeButton.setScaleY(iconScale);
     moreButton.setScaleX(iconScale);

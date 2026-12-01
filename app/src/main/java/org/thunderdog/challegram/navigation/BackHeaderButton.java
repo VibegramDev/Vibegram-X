@@ -51,6 +51,16 @@ public class BackHeaderButton extends HeaderButton implements View.OnClickListen
   /** Horizontal shift of the drawn button (circle and arrow), e.g. to sit inside a contained search bar. */
   private float contentOffsetX;
 
+  private float containerVisibility = 1f;
+
+  /** Fades the tonal circle out, e.g. when the button sits inside a pill of its own. */
+  public void setContainerVisibility (float visibility) {
+    if (this.containerVisibility != visibility) {
+      this.containerVisibility = visibility;
+      invalidate();
+    }
+  }
+
   public void setContentOffsetX (float offsetX) {
     if (this.contentOffsetX != offsetX) {
       this.contentOffsetX = offsetX;
@@ -193,7 +203,7 @@ public class BackHeaderButton extends HeaderButton implements View.OnClickListen
   @SuppressLint("WrongCall") // called only from onDraw
   private void drawButton (Canvas c) {
     // M3 back button: the arrow in a tonal circle (as in Android settings). Fades in from the menu icon.
-    float containerFactor = MathUtils.clamp(factor);
+    float containerFactor = MathUtils.clamp(factor) * containerVisibility;
     if (containerFactor > 0f) {
       float cx = getPaddingLeft() + getMeasuredWidth() / 2f, cy = getMeasuredHeight() / 2f;
       c.drawCircle(cx, cy, Screen.dp(20f), Paints.fillingPaint(ColorUtils.alphaColor(.12f * containerFactor, paint.getColor())));
