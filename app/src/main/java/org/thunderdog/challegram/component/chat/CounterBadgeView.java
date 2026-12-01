@@ -29,6 +29,10 @@ public class CounterBadgeView extends View {
     super(context);
     setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     setMinimumHeight(Screen.dp(28f));
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+      // Drawn inside the bounds of its button, which has elevation (up to 3dp when pressed)
+      setTranslationZ(Screen.dp(4f));
+    }
   }
 
   // Count
