@@ -334,6 +334,20 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
     return !isTabletNavigationBar();
   }
 
+  /** The button of minimized mini apps stands next to the centered dock, above it without room. */
+  @Override
+  public int getMiniAppsButtonInset () {
+    if (navigationBar == null || !isDockStyle() || isDockChipsInline()) {
+      return super.getMiniAppsButtonInset();
+    }
+    View parent = (View) navigationBar.getParent();
+    int side = parent != null ? (parent.getWidth() - navigationBar.getWidth()) / 2 : 0;
+    if (side >= MainNavigationBar.getBarHeight() + MainNavigationBar.getBarMargin() * 2) {
+      return 0;
+    }
+    return MainNavigationBar.getBarTotalHeight() + (displayTabsAtBottom() ? getHeaderHeight() : 0);
+  }
+
   @Override
   protected void onCreateView (Context context, FrameLayoutFix contentView, ViewPager pager) {
     this.rootContentView = contentView;

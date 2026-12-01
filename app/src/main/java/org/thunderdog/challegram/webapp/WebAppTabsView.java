@@ -27,7 +27,6 @@ import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.text.TextUtils;
 import android.view.Gravity;
-import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
@@ -58,32 +57,33 @@ import org.thunderdog.challegram.tool.Paints;
 import org.thunderdog.challegram.tool.Screen;
 import org.thunderdog.challegram.tool.Views;
 import org.thunderdog.challegram.unsorted.Settings;
+import org.thunderdog.challegram.util.text.Counter;
 import org.thunderdog.challegram.util.text.Text;
 import org.thunderdog.challegram.util.text.TextColorSet;
 import org.thunderdog.challegram.widget.M3BottomScrimView;
-import org.thunderdog.challegram.widget.RootFrameLayout;
 import org.thunderdog.challegram.widget.MainNavigationBar;
+import org.thunderdog.challegram.widget.RootFrameLayout;
 
-import java.util.ArrayList;
 import java.util.List;
 
 import me.vkryl.android.AnimatorUtils;
 import me.vkryl.android.animator.BoolAnimator;
 import me.vkryl.android.animator.FactorAnimator;
 import me.vkryl.android.widget.FrameLayoutFix;
-import me.vkryl.core.ColorUtils;
 import me.vkryl.core.MathUtils;
 
 /**
- * Minimized mini apps of the current account: cards floating at the very bottom of the app, above
- * the system navigation bar, over the screen content (like the message composer). Bottom-anchored
- * controls of the screens move above them through {@link NavigationController#setExtraBottomInset}.
+ * Minimized mini apps of the current account: a floating button with their number in the bottom
+ * end corner of the app, next to the dock of the main screen and above the floating container of
+ * other screens. Chats show the same button among their own floating buttons. A tap reopens the
+ * only app or shows all of them, a long press always shows all of them.
  */
 @SuppressLint("ViewConstructor")
 public final class WebAppTabsView extends View implements
   RootFrameLayout.MarginModifier,
   FactorAnimator.Target,
   WebAppTabs.Listener,
+  WebAppTabs.Button,
   GlobalAccountListener,
   ThemeChangeListener,
   Lang.Listener,
@@ -91,39 +91,13 @@ public final class WebAppTabsView extends View implements
 
   /** Corner radius of the cards in the overlay of all tabs. */
   static final float CARD_RADIUS = 18f;
-  static final float CLOSE_SIZE = 48f;
 
-  private static final int MAX_CARDS = 4;
-  private static final long ANIMATION_DURATION = 320L;
+  /** Room around the button for its shadow. */
+  private static final float SHADOW_PADDING = 8f;
+  private static final float ICON_SCALE = 1.2f;
+  private static final float BADGE_OFFSET_X = 10f, BADGE_OFFSET_Y = 8f;
 
-  private static final int[] STATE_PRESSED = {
-    android.R.attr.state_pressed,
-    android.R.attr.state_enabled
-  };
-  private static final int[] STATE_DEFAULT = {};
-
-  private static final class Card {
-    final WebAppTab tab;
-    float fromPosition, toPosition;
-    float fromAlpha, toAlpha;
-    @Nullable String titleSource;
-    @Nullable Text title;
-    int titleWidth = -1;
-
-    Card (WebAppTab tab) {
-      this.tab = tab;
-    }
-
-    float position (float factor) {
-      return MathUtils.fromTo(fromPosition, toPosition, factor);
-    }
-
-    float alpha (float factor) {
-      return MathUtils.fromTo(fromAlpha, toAlpha, factor) * positionAlpha(position(factor));
-    }
-  }
-
-  /** Close icon, bot name and expand icon of a tab card; the overlay of all tabs draws the same header. */
+  /** Close icon, bot name and expand icon of the cards in the overlay of all tabs. */
   static final class CardHeader {
     /** Icons are centered at the pill's ends, like the buttons of the composer. */
     private static final float CLOSE_ICON_X = 28f;
@@ -164,13 +138,6 @@ public final class WebAppTabsView extends View implements
       return Lang.rtl() ? x > card.right - size : x < card.left + size;
     }
 
-    static void getCloseBounds (RectF card, float centerY, Rect out) {
-      int size = Screen.dp(CLOSE_SIZE);
-      int centerX = Lang.rtl() ? (int) card.right - Screen.dp(CLOSE_ICON_X) : (int) card.left + Screen.dp(CLOSE_ICON_X);
-      int left = centerX - size / 2;
-      out.set(left, (int) (centerY - size / 2f), left + size, (int) (centerY + size / 2f));
-    }
-
     void draw (Canvas c, RectF card, float centerY, @Nullable Text title, int contentColor, float alpha, float expandAlpha) {
       final boolean rtl = Lang.rtl();
       if (iconColor != contentColor || iconPaint.getColorFilter() == null) {
@@ -196,56 +163,92 @@ public final class WebAppTabsView extends View implements
   }
 
   private final BaseActivity activity;
-  private final FactorAnimator positionAnimator;
-  private final CardHeader header;
-
-  private final Paint cardPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-  // Fade and shadow of the dock and the floating composer
-  private final M3BottomScrimView.Fade fade = new M3BottomScrimView.Fade();
+  private final BoolAnimator visibleAnimator;
+  private final Counter counter;
+  private final Drawable icon;
+  private final Drawable ripple;
   private final Paint shadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-  private final BoolAnimator screenHasFade = new BoolAnimator(this, AnimatorUtils.DECELERATE_INTERPOLATOR, 180L);
   private final RectF rect = new RectF();
-  private final Rect closeBounds = new Rect();
-  private final Drawable closeRipple;
+  private final Rect rippleBounds = new Rect();
 
   private int accountId = -1;
-  private ArrayList<Card> cards = new ArrayList<>(MAX_CARDS);
-  private float fromVisibility, toVisibility;
-  private float fromBand, toBand;
-  private int navigationInset, legacyLeftInset;
-  private int appliedExtraInset;
-  private boolean hasTabs, isContentCovered;
-  private boolean cardsHidden;
-  private boolean pressedClose, pressedCard;
+  private int count;
+  private int legacyRightInset, legacyLeftInset, bottomMargin;
+  private boolean isContentCovered, isOnScreen, isHidden;
+  private @Nullable ViewController<?> screen;
 
   WebAppTabsView (BaseActivity activity) {
     super(activity);
     this.activity = activity;
-    this.positionAnimator = new FactorAnimator(
-      0,
-      this,
-      AnimatorUtils.DECELERATE_INTERPOLATOR,
-      ANIMATION_DURATION,
-      1f
-    );
-    this.header = new CardHeader(this);
-    cardPaint.setStyle(Paint.Style.FILL);
+    this.visibleAnimator = new BoolAnimator(0, this, AnimatorUtils.DECELERATE_INTERPOLATOR, 180L);
+    this.icon = Drawables.get(getResources(), R.drawable.vg_bot_webview_20);
+    // The colors of the unread badge of the dock, in the primary role: the number is no alert
+    this.counter = new Counter.Builder()
+      .textSize(11f)
+      .colorSet(new TextColorSet() {
+        @Override
+        public int defaultTextColor () {
+          return M3.onPrimary();
+        }
 
-    closeRipple = Theme.transparentRoundSelector(Screen.dp(CLOSE_SIZE / 2f));
-    closeRipple.setCallback(this);
+        @Override
+        public int backgroundColor (boolean isPressed) {
+          return M3.primary();
+        }
 
+        @Override
+        public int outlineColor (boolean isPressed) {
+          return getColor();
+        }
+      })
+      .callback(this)
+      .build();
+    final int padding = getInset();
+    ripple = Theme.transparentRoundSelector(MainNavigationBar.getBarHeight() / 2f);
+    ripple.setCallback(this);
+    rippleBounds.set(padding, padding, padding + MainNavigationBar.getBarHeight(),
+      padding + MainNavigationBar.getBarHeight());
+    ripple.setBounds(rippleBounds);
+
+    setOnClickListener(v -> WebAppTabs.open(activity, accountId, this, false));
+    setOnLongClickListener(v -> {
+      WebAppTabs.open(activity, accountId, this, true);
+      return true;
+    });
     updateAccessibilityActions();
     setVisibility(View.GONE);
-    setLayoutParams(FrameLayoutFix.newParams(
-      ViewGroup.LayoutParams.MATCH_PARENT,
-      getLayoutHeight(),
-      Gravity.BOTTOM
-    ));
+    final int size = MainNavigationBar.getBarHeight() + padding * 2;
+    setLayoutParams(FrameLayoutFix.newParams(size, size, Gravity.BOTTOM | Gravity.RIGHT));
   }
 
-  /** The cards and room for their shadow above them. */
-  private int getLayoutHeight () {
-    return Screen.dp(8f) + WebAppTabs.getStripHeight(true) + navigationInset;
+  // WebAppTabs.Button
+
+  @Override
+  public View getView () {
+    return this;
+  }
+
+  @Override
+  public int getInset () {
+    return Screen.dp(SHADOW_PADDING);
+  }
+
+  @Override
+  public float getRadius () {
+    return MainNavigationBar.getBarHeight() / 2f;
+  }
+
+  @Override
+  public int getColor () {
+    return M3.surfaceContainer();
+  }
+
+  @Override
+  public void setHidden (boolean isHidden) {
+    if (this.isHidden != isHidden) {
+      this.isHidden = isHidden;
+      updateVisibility(false);
+    }
   }
 
   // Lifecycle
@@ -269,6 +272,7 @@ public final class WebAppTabsView extends View implements
     ThemeManager.instance().removeThemeListener(this);
     Lang.removeLanguageListener(this);
     getViewTreeObserver().removeOnPreDrawListener(this);
+    setScreen(null);
   }
 
   @Override
@@ -294,57 +298,83 @@ public final class WebAppTabsView extends View implements
   @Override
   public void onTabsChanged (int accountId) {
     if (this.accountId == accountId) {
-      updateTabs(true);
+      updateCount(true);
     }
   }
 
   @Override
   public void onLanguagePackEvent (int event, int arg1) {
     if (event != Lang.EVENT_DATE_FORMAT_CHANGED) {
-      updateTitles(WebAppTabs.list(accountId));
+      updateLayoutParams();
+      updateContentDescription();
       updateAccessibilityActions();
-      invalidate();
     }
   }
+
+  private void setAccountId (int accountId) {
+    if (this.accountId != accountId) {
+      this.accountId = accountId;
+      updateCount(false);
+    }
+  }
+
+  private void updateCount (boolean animated) {
+    count = WebAppTabs.count(accountId);
+    if (count > 0) {
+      counter.setCount(count, false, animated && visibleAnimator.getFloatValue() > 0f);
+    }
+    updateContentDescription();
+    updateVisibility(animated);
+  }
+
+  private void updateContentDescription () {
+    List<WebAppTab> tabs = WebAppTabs.list(accountId);
+    if (tabs.isEmpty()) {
+      setContentDescription(null);
+      return;
+    }
+    String title = tabs.get(0).getTabTitle().toString();
+    setContentDescription(tabs.size() > 1 ?
+      Lang.plural(R.string.vg_BotMoreTabs, tabs.size() - 1, title) : title);
+  }
+
+  // Placement
 
   @Override
   public boolean onPreDraw () {
+    NavigationController navigation = activity.navigation();
+    ViewController<?> current = navigation != null ? navigation.getCurrentStackItem() : null;
+    setScreen(current);
     setContentCovered(checkContentCovered());
-    updateLeftMargin();
-    screenHasFade.setValue(checkScreenHasFade(), getVisibility() == View.VISIBLE);
+    setTranslationY(-getScreenInset(navigation, current));
     return true;
   }
 
-  /** The screen under the strip already fades its content under its composer or dock, which stands above the strip. */
-  private boolean checkScreenHasFade () {
-    NavigationController navigation = activity.navigation();
-    ViewController<?> screen = navigation != null ? navigation.getCurrentStackItem() : null;
-    // Tablet split: the chat list in the left pane does not fade the right one
-    return screen != null && screen.hasBottomScrim() && !(getTabletPaneLeft() > 0 && navigation.isTabletMaster(screen));
-  }
-
-  /** In the tablet split the strip lies in the right pane, under the screens opened there. */
-  private int getTabletPaneLeft () {
-    NavigationController navigation = activity.navigation();
-    View parent = (View) getParent();
-    int detailLeft = navigation != null ? navigation.getTabletDetailScreenLeft() : -1;
-    if (detailLeft <= 0 || parent == null) {
+  /** Room the screen keeps at its bottom; the main screen of the tablet split is the left pane. */
+  private static int getScreenInset (
+    @Nullable NavigationController navigation,
+    @Nullable ViewController<?> screen
+  ) {
+    if (screen == null ||
+      (navigation.getTabletDetailScreenLeft() > 0 && navigation.isTabletMaster(screen))) {
       return 0;
     }
-    return Math.max(0, detailLeft - Views.getLocationOnScreen(parent)[0]);
+    return screen.getMiniAppsButtonInset();
   }
 
-  private void updateLeftMargin () {
-    FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) getLayoutParams();
-    int leftMargin = Math.max(legacyLeftInset, getTabletPaneLeft());
-    if (params != null && params.leftMargin != leftMargin) {
-      params.leftMargin = leftMargin;
-      setLayoutParams(params);
+  private void setScreen (@Nullable ViewController<?> screen) {
+    if (this.screen != screen) {
+      this.screen = screen;
+      boolean isOnScreen = screen != null && !screen.hasOwnMiniAppsButton();
+      if (this.isOnScreen != isOnScreen) {
+        this.isOnScreen = isOnScreen;
+        updateVisibility(true);
+      }
     }
   }
 
   /**
-   * The strip belongs to the content, but lies above it in the root view: it must not stay on top
+   * The button belongs to the content, but lies above it in the root view: it must not stay on top
    * of the drawer and the recorder of voice and video messages, which are inside the content, nor
    * of the camera, which slides the content away and then removes it.
    */
@@ -360,28 +390,31 @@ public final class WebAppTabsView extends View implements
   private void setContentCovered (boolean isCovered) {
     if (this.isContentCovered != isCovered) {
       this.isContentCovered = isCovered;
-      resetTouch();
-      updateVisibility();
+      cancelLongPress();
+      setPressed(false);
+      updateVisibility(false);
     }
   }
 
-  private void updateVisibility () {
-    setVisibility(hasTabs && !isContentCovered ? View.VISIBLE : View.GONE);
+  private void updateVisibility (boolean animated) {
+    boolean isVisible = count > 0 && isOnScreen && !isContentCovered && !isHidden;
+    if (isVisible) {
+      setVisibility(View.VISIBLE);
+    }
+    visibleAnimator.setValue(isVisible, animated);
+    if (!isVisible && !animated) {
+      setVisibility(View.GONE);
+    }
+    updateMiniAppsButtonOffset(isVisible);
   }
 
-  int getAccountId () {
-    return accountId;
-  }
-
-  private void setAccountId (int accountId) {
-    if (this.accountId != accountId) {
-      this.accountId = accountId;
-      cards.clear();
-      updateTabs(false);
+  /** The FAB of the screen stands above the button. */
+  private void updateMiniAppsButtonOffset (boolean isVisible) {
+    NavigationController navigation = activity.navigation();
+    if (navigation != null) {
+      navigation.setMiniAppsButtonOffset(isVisible ? MainNavigationBar.getBarTotalHeight() : 0);
     }
   }
-
-  // Insets
 
   @Override
   public void onApplyMarginInsets (
@@ -391,402 +424,116 @@ public final class WebAppTabsView extends View implements
     Rect insets,
     Rect insetsWithoutIme
   ) {
-    // The keyboard covers the strip
+    // The keyboard covers the button
     boolean edgeToEdge = Settings.instance().useEdgeToEdge();
-    int navigationInset = edgeToEdge ? insetsWithoutIme.bottom : 0;
     legacyLeftInset = legacyInsets.left;
-    Views.setMargins(
-      params,
-      Math.max(legacyLeftInset, getTabletPaneLeft()),
+    legacyRightInset = legacyInsets.right;
+    bottomMargin = (edgeToEdge ? insetsWithoutIme.bottom : legacyInsets.bottom) +
+      MainNavigationBar.getBarBottomMargin() - getInset();
+    applyLayoutParams(params);
+  }
+
+  private void updateLayoutParams () {
+    FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) getLayoutParams();
+    if (params != null) {
+      applyLayoutParams(params);
+      setLayoutParams(params);
+    }
+  }
+
+  /** In the bottom end corner, as far from the edges as the dock and the floating composer. */
+  private void applyLayoutParams (FrameLayout.LayoutParams params) {
+    final boolean rtl = Lang.rtl();
+    final int margin = MainNavigationBar.getBarMargin() - getInset();
+    params.gravity = Gravity.BOTTOM | (rtl ? Gravity.LEFT : Gravity.RIGHT);
+    Views.setMargins(params,
+      rtl ? legacyLeftInset + margin : 0,
       0,
-      legacyInsets.right,
-      edgeToEdge ? 0 : legacyInsets.bottom
+      rtl ? 0 : legacyRightInset + margin,
+      bottomMargin
     );
-    if (this.navigationInset != navigationInset) {
-      this.navigationInset = navigationInset;
-      params.height = getLayoutHeight();
-      updateTranslation();
-      invalidate();
-    }
-  }
-
-  private void applyExtraInset () {
-    int extraInset = WebAppTabs.getStripHeight(accountId);
-    if (appliedExtraInset != extraInset) {
-      appliedExtraInset = extraInset;
-      NavigationController navigation = activity.navigation();
-      if (navigation != null) {
-        navigation.setExtraBottomInset(extraInset);
-      }
-    }
-  }
-
-  // State
-
-  private void updateTabs (boolean animated) {
-    List<WebAppTab> tabs = WebAppTabs.list(accountId);
-    int count = tabs.size();
-    float factor = animated ? positionAnimator.getFactor() : 1f;
-
-    // The current frame becomes the start of the new transition
-    float visibility = MathUtils.fromTo(fromVisibility, toVisibility, factor);
-    float band = MathUtils.fromTo(fromBand, toBand, factor);
-    boolean wasHidden = !animated || visibility == 0f;
-    for (int i = 0; i < cards.size(); i++) {
-      Card card = cards.get(i);
-      card.fromAlpha = MathUtils.fromTo(card.fromAlpha, card.toAlpha, factor);
-      card.fromPosition = card.position(factor);
-    }
-
-    ArrayList<Card> nextCards = new ArrayList<>(MAX_CARDS);
-    int frontCount = Math.min(count, 2);
-    for (int index = 0; index < frontCount; index++) {
-      WebAppTab tab = tabs.get(index);
-      Card card = findCard(tab);
-      if (card == null) {
-        card = new Card(tab);
-        card.fromPosition = wasHidden ? index : -1f;
-        card.fromAlpha = 1f;
-      }
-      card.toPosition = index;
-      card.toAlpha = 1f;
-      nextCards.add(card);
-    }
-    for (int i = 0; i < cards.size() && nextCards.size() < MAX_CARDS; i++) {
-      Card card = cards.get(i);
-      if (nextCards.contains(card)) {
-        continue;
-      }
-      int index = tabs.indexOf(card.tab);
-      if (index != -1) {
-        card.toPosition = Math.min(index, 2);
-        card.toAlpha = 1f;
-      } else {
-        card.toPosition = card.fromPosition;
-        card.toAlpha = 0f;
-      }
-      if (card.fromAlpha * positionAlpha(card.fromPosition) > 0f) {
-        nextCards.add(card);
-      }
-    }
-    // Back cards first; a closed front card fades out on top of the one replacing it
-    for (int i = 1; i < nextCards.size(); i++) {
-      Card card = nextCards.get(i);
-      int j = i - 1;
-      while (j >= 0 && drawsAfter(nextCards.get(j), card)) {
-        nextCards.set(j + 1, nextCards.get(j));
-        j--;
-      }
-      nextCards.set(j + 1, card);
-    }
-    cards = nextCards;
-    updateTitles(tabs);
-
-    fromVisibility = visibility;
-    fromBand = band;
-    toVisibility = count > 0 ? 1f : 0f;
-    toBand = count > 0 ? WebAppTabs.getStripHeight(accountId) : band;
-    if (wasHidden) {
-      fromBand = toBand;
-    }
-    if (count > 0) {
-      hasTabs = true;
-      updateVisibility();
-    }
-    applyExtraInset();
-
-    if (animated) {
-      positionAnimator.forceFactor(0f);
-      positionAnimator.animateTo(1f);
-    } else {
-      positionAnimator.forceFactor(1f);
-      onPositionsChanged();
-      onPositionsSettled();
-    }
-  }
-
-  private void updateTitles (List<WebAppTab> tabs) {
-    for (int i = 0; i < cards.size(); i++) {
-      Card card = cards.get(i);
-      if (card.toAlpha != 0f) {
-        setCardTitle(card, card.toPosition == 0f ? getFrontTitle(tabs) : card.tab.getTabTitle().toString());
-      }
-    }
-    setContentDescription(tabs.isEmpty() ? null : getFrontTitle(tabs));
-  }
-
-  private static String getFrontTitle (List<WebAppTab> tabs) {
-    String title = tabs.get(0).getTabTitle().toString();
-    return tabs.size() > 1 ? Lang.plural(R.string.vg_BotMoreTabs, tabs.size() - 1, title) : title;
-  }
-
-  private @Nullable Card findCard (WebAppTab tab) {
-    for (int i = 0; i < cards.size(); i++) {
-      Card card = cards.get(i);
-      if (card.tab == tab) {
-        return card;
-      }
-    }
-    return null;
-  }
-
-  private static boolean drawsAfter (Card card, Card other) {
-    if (card.toPosition != other.toPosition) {
-      return card.toPosition < other.toPosition;
-    }
-    return card.toAlpha == 0f && other.toAlpha != 0f;
-  }
-
-  private static float positionAlpha (float position) {
-    if (position < 0f) {
-      return Math.max(0f, 1f + position);
-    }
-    if (position < 1f) {
-      return MathUtils.fromTo(1f, .87f, position);
-    }
-    return .87f * (1f - Math.min(1f, position - 1f));
-  }
-
-  private float getCardWidth () {
-    return getWidth() - MainNavigationBar.getBarMargin() * 2;
-  }
-
-  private void setCardTitle (Card card, String title) {
-    int width = (int) getCardWidth();
-    if (width == card.titleWidth && title.equals(card.titleSource)) {
-      return;
-    }
-    card.titleSource = title;
-    card.titleWidth = width;
-    card.title = header.buildTitle(title, width);
-  }
-
-  @Override
-  protected void onSizeChanged (int width, int height, int oldWidth, int oldHeight) {
-    super.onSizeChanged(width, height, oldWidth, oldHeight);
-    if (width != oldWidth) {
-      for (int i = 0; i < cards.size(); i++) {
-        Card card = cards.get(i);
-        if (card.titleSource != null) {
-          setCardTitle(card, card.titleSource);
-        }
-      }
-    }
   }
 
   // Animation
 
   @Override
   public void onFactorChanged (int id, float factor, float fraction, FactorAnimator callee) {
-    onPositionsChanged();
+    final float scale = MathUtils.fromTo(.6f, 1f, factor);
+    setAlpha(MathUtils.clamp(factor));
+    setScaleX(scale);
+    setScaleY(scale);
   }
 
   @Override
   public void onFactorChangeFinished (int id, float finalFactor, FactorAnimator callee) {
-    if (finalFactor == 1f) {
-      onPositionsSettled();
+    if (finalFactor == 0f) {
+      setVisibility(View.GONE);
     }
-  }
-
-  private void onPositionsChanged () {
-    updateTranslation();
-    invalidate();
-  }
-
-  private void onPositionsSettled () {
-    for (int i = cards.size() - 1; i >= 0; i--) {
-      if (cards.get(i).alpha(1f) <= 0f) {
-        cards.remove(i);
-      }
-    }
-    if (toVisibility == 0f) {
-      hasTabs = false;
-      updateVisibility();
-    }
-  }
-
-  private void updateTranslation () {
-    float factor = positionAnimator.getFactor();
-    float visibility = MathUtils.fromTo(fromVisibility, toVisibility, factor);
-    float band = MathUtils.fromTo(fromBand, toBand, factor);
-    setTranslationY((1f - visibility) * (band + navigationInset));
-  }
-
-  /** The overlay of all tabs replaces the cards while it is shown. */
-  void setCardsHidden (boolean hidden) {
-    if (this.cardsHidden != hidden) {
-      this.cardsHidden = hidden;
-      resetTouch();
-      invalidate();
-    }
-  }
-
-  /**
-   * Bounds of the card at {@code stackIndex} (0 is the newest tab) in coordinates of this view,
-   * for the overlay of all tabs that grows its cards out of the strip.
-   */
-  void getCardBounds (RectF out, int stackIndex) {
-    getCardBounds(out, Math.min(stackIndex, 1), getHeight() - navigationInset);
-  }
-
-  private void getCardBounds (RectF out, float position, float bottom) {
-    float width = getCardWidth();
-    // Same shape, size and margins as the floating composer above it
-    float height = MainNavigationBar.getBarHeight();
-    float scale = MathUtils.fromTo(1f, .95f, Math.abs(position));
-    float centerX = getWidth() / 2f;
-    float centerY = bottom - MainNavigationBar.getBarBottomMargin() - height / 2f
-      - position * Screen.dp(WebAppTabs.STACK_SHIFT);
-    out.set(
-      centerX - width / 2f * scale,
-      centerY - height / 2f * scale,
-      centerX + width / 2f * scale,
-      centerY + height / 2f * scale
-    );
-  }
-
-  /** The color of the floating composer. */
-  static int getCardColor () {
-    return M3.surfaceContainer();
   }
 
   // Drawing
 
   @Override
   protected void onDraw (Canvas c) {
-    final int height = getHeight();
-    final float factor = positionAnimator.getFactor();
-    // No background band: the cards float over the screen content like the message composer
-    final float cardsBottom = height - navigationInset;
+    final int padding = getInset();
+    final int size = MainNavigationBar.getBarHeight();
+    final float radius = getRadius();
+    rect.set(padding, padding, padding + size, padding + size);
+    M3BottomScrimView.drawShadow(c, shadowPaint, rect, radius, 1f);
+    c.drawRoundRect(rect, radius, radius, Paints.fillingPaint(getColor()));
+    ripple.draw(c);
 
-    if (cardsHidden) {
-      return;
+    final float centerX = rect.centerX(), centerY = rect.centerY();
+    c.save();
+    c.scale(ICON_SCALE, ICON_SCALE, centerX, centerY);
+    Drawables.drawCentered(c, icon, centerX, centerY,
+      Paints.getPorterDuffPaint(M3.onSurfaceVariant()));
+    c.restore();
+
+    // Like the unread badge of the dock: its start cap at the top end corner of the icon
+    final boolean rtl = Lang.rtl();
+    counter.draw(c,
+      centerX + Screen.dp(BADGE_OFFSET_X) * (rtl ? -1 : 1),
+      centerY - Screen.dp(BADGE_OFFSET_Y),
+      rtl ? Gravity.RIGHT : Gravity.LEFT,
+      1f
+    );
+  }
+
+  @Override
+  protected void drawableStateChanged () {
+    super.drawableStateChanged();
+    ripple.setState(getDrawableState());
+  }
+
+  @Override
+  public void drawableHotspotChanged (float x, float y) {
+    super.drawableHotspotChanged(x, y);
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+      ripple.setHotspot(x, y);
     }
+  }
 
-    // The screen keeps a band free for the cards (its bottom inset is the strip height): the content washes out only
-    // inside it, from the top card down, as under the dock
-    float cardsTop = cardsBottom;
-    for (int i = 0; i < cards.size(); i++) {
-      Card card = cards.get(i);
-      float position = card.position(factor);
-      if (card.alpha(factor) > 0f && position <= 1.99f) {
-        getCardBounds(rect, position, cardsBottom);
-        cardsTop = Math.min(cardsTop, rect.top);
-      }
-    }
-    float visibility = MathUtils.fromTo(fromVisibility, toVisibility, factor);
-    fade.draw(c, getWidth(), cardsTop, height, visibility * (1f - screenHasFade.getFloatValue()));
-
-    final int cardColor = getCardColor();
-    final int contentColor = M3.contrast(cardColor);
-    final float radius = MainNavigationBar.getBarRadius();
-    for (int i = 0; i < cards.size(); i++) {
-      Card card = cards.get(i);
-      float position = card.position(factor);
-      float alpha = card.alpha(factor);
-      if (alpha <= 0f || position > 1.99f) {
-        continue;
-      }
-      getCardBounds(rect, position, cardsBottom);
-      M3BottomScrimView.drawShadow(c, shadowPaint, rect, radius, alpha);
-      cardPaint.setColor(ColorUtils.alphaColor(alpha, cardColor));
-      c.drawRoundRect(rect, radius, radius, cardPaint);
-
-      float contentAlpha = alpha * MathUtils.clamp(1f - Math.abs(position));
-      if (contentAlpha <= 0f) {
-        continue;
-      }
-      float centerY = rect.centerY();
-      if (card.toPosition == 0f && card.toAlpha == 1f) {
-        CardHeader.getCloseBounds(rect, centerY, closeBounds);
-        closeRipple.setBounds(closeBounds);
-        closeRipple.draw(c);
-      }
-      header.draw(c, rect, centerY, card.title, contentColor, contentAlpha, contentAlpha);
-    }
+  @Override
+  public void jumpDrawablesToCurrentState () {
+    super.jumpDrawablesToCurrentState();
+    ripple.jumpToCurrentState();
   }
 
   @Override
   protected boolean verifyDrawable (@NonNull Drawable who) {
-    return who == closeRipple || super.verifyDrawable(who);
+    return who == ripple || super.verifyDrawable(who);
   }
 
-  // Touches
+  // Accessibility: a click opens the apps, dismiss closes the newest one
 
-  private @Nullable Card findFrontCard () {
-    for (int i = cards.size() - 1; i >= 0; i--) {
-      Card card = cards.get(i);
-      if (card.toPosition == 0f && card.toAlpha == 1f) {
-        return card;
-      }
-    }
-    return null;
-  }
-
-  private boolean findFrontBounds () {
-    Card card = cards.isEmpty() || cardsHidden ? null : findFrontCard();
-    if (card == null || toVisibility == 0f) {
-      return false;
-    }
-    getCardBounds(rect, card.position(positionAnimator.getFactor()), getHeight() - navigationInset);
-    return true;
-  }
-
-  private void setClosePressed (boolean pressed, float x, float y) {
-    pressedClose = pressed;
-    if (pressed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-      closeRipple.setHotspot(x, y);
-    }
-    closeRipple.setState(pressed ? STATE_PRESSED : STATE_DEFAULT);
-  }
-
-  private void resetTouch () {
-    if (pressedClose) {
-      setClosePressed(false, 0, 0);
-    }
-    pressedCard = false;
-  }
-
-  @Override
-  public boolean onTouchEvent (MotionEvent e) {
-    final float x = e.getX();
-    final float y = e.getY();
-    switch (e.getActionMasked()) {
-      case MotionEvent.ACTION_DOWN: {
-        resetTouch();
-        if (!findFrontBounds() || !rect.contains(x, y)) {
-          return false;
-        }
-        if (CardHeader.isInsideClose(rect, x)) {
-          setClosePressed(true, x, y);
-        } else {
-          pressedCard = true;
-        }
-        return true;
-      }
-      case MotionEvent.ACTION_MOVE: {
-        if ((pressedClose || pressedCard) && (!findFrontBounds() || !rect.contains(x, y))) {
-          resetTouch();
-        }
-        return true;
-      }
-      case MotionEvent.ACTION_UP: {
-        boolean close = pressedClose;
-        boolean click = pressedCard;
-        resetTouch();
-        if (close) {
-          closeFrontTab();
-        } else if (click) {
-          performClick();
-        }
-        return true;
-      }
-      case MotionEvent.ACTION_CANCEL: {
-        resetTouch();
-        return true;
-      }
-    }
-    return pressedClose || pressedCard;
+  private void updateAccessibilityActions () {
+    ViewCompat.replaceAccessibilityAction(
+      this,
+      AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_DISMISS,
+      Lang.getString(R.string.vg_Close),
+      (view, arguments) -> closeFrontTab()
+    );
   }
 
   private boolean closeFrontTab () {
@@ -796,34 +543,5 @@ public final class WebAppTabsView extends View implements
     }
     tabs.get(0).closeFromTab(false);
     return true;
-  }
-
-  @Override
-  public boolean performClick () {
-    super.performClick();
-    List<WebAppTab> tabs = WebAppTabs.list(accountId);
-    if (tabs.size() == 1) {
-      tabs.get(0).restoreFromTab();
-    } else if (tabs.size() > 1 && WebApp.isSupported()) {
-      WebAppTabsOverlay.show(activity, this);
-    }
-    return true;
-  }
-
-  // Accessibility: the strip is one node, its click opens the front tab and dismiss closes it
-
-  private void updateAccessibilityActions () {
-    ViewCompat.replaceAccessibilityAction(
-      this,
-      AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_CLICK,
-      Lang.getString(R.string.Open),
-      (view, arguments) -> performClick()
-    );
-    ViewCompat.replaceAccessibilityAction(
-      this,
-      AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_DISMISS,
-      Lang.getString(R.string.vg_Close),
-      (view, arguments) -> closeFrontTab()
-    );
   }
 }

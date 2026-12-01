@@ -53,6 +53,7 @@ import org.thunderdog.challegram.theme.Theme;
 import org.thunderdog.challegram.tool.Fonts;
 import org.thunderdog.challegram.tool.Screen;
 import org.thunderdog.challegram.util.text.Text;
+import org.thunderdog.challegram.widget.MainNavigationBar;
 import org.thunderdog.challegram.widget.PopupLayout;
 
 import java.util.ArrayList;
@@ -90,13 +91,13 @@ public final class WebAppTabsOverlay extends View implements
 
   private static final int ID_CLOSE_ALL = Integer.MAX_VALUE;
 
-  /** Shows the overlay over the activity of the strip, for the account the strip shows. */
-  static void show (BaseActivity activity, WebAppTabsView strip) {
-    List<WebAppTab> tabs = WebAppTabs.list(strip.getAccountId());
-    if (tabs.size() < 2) {
+  /** Shows the minimized apps of the account, growing out of their floating button. */
+  static void show (BaseActivity activity, int accountId, WebAppTabs.Button button) {
+    List<WebAppTab> tabs = WebAppTabs.list(accountId);
+    if (tabs.isEmpty()) {
       return;
     }
-    WebAppTabsOverlay overlay = new WebAppTabsOverlay(activity, strip, tabs);
+    WebAppTabsOverlay overlay = new WebAppTabsOverlay(activity, accountId, button, tabs);
     PopupLayout popup = new PopupLayout(activity);
     overlay.popup = popup;
     popup.setIgnoreBottom(true);
@@ -163,7 +164,7 @@ public final class WebAppTabsOverlay extends View implements
   }
 
   private final BaseActivity activity;
-  private final WebAppTabsView strip;
+  private final WebAppTabs.Button button;
   private final int accountId;
   private @Nullable PopupLayout popup;
 
@@ -188,22 +189,26 @@ public final class WebAppTabsOverlay extends View implements
   private final float[] destination = new float[8];
   private final Path clipPath = new Path();
   private final RectF rect = new RectF();
-  private final RectF stripRect = new RectF();
+  private final RectF sourceRect = new RectF();
   private final RectF buttonRect = new RectF();
-  private final int[] stripLocation = new int[2];
+  private final int[] sourceLocation = new int[2];
   private final int[] location = new int[2];
-  private int stripOffsetX, stripOffsetY;
 
   private float fromCount, toCount;
   private float offset;
   private float scrollFrom, scrollTo;
   private boolean isClosing, fadeOnClose;
 
-  WebAppTabsOverlay (BaseActivity activity, WebAppTabsView strip, List<WebAppTab> tabs) {
+  WebAppTabsOverlay (
+    BaseActivity activity,
+    int accountId,
+    WebAppTabs.Button button,
+    List<WebAppTab> tabs
+  ) {
     super(activity);
     this.activity = activity;
-    this.strip = strip;
-    this.accountId = strip.getAccountId();
+    this.button = button;
+    this.accountId = accountId;
     this.cards = new ArrayList<>(tabs.size());
     for (int i = 0; i < tabs.size(); i++) {
       cards.add(new Card(tabs.get(i), i));
@@ -264,11 +269,13 @@ public final class WebAppTabsOverlay extends View implements
 
   @Override
   public void launchShowAnimation (PopupLayout popup) {
-    strip.getLocationInWindow(stripLocation);
+    View source = button.getView();
+    source.getLocationInWindow(sourceLocation);
     getLocationInWindow(location);
-    stripOffsetX = stripLocation[0] - location[0];
-    stripOffsetY = stripLocation[1] - location[1];
-    strip.setCardsHidden(true);
+    final float inset = button.getInset();
+    sourceRect.set(inset, inset, source.getWidth() - inset, source.getHeight() - inset);
+    sourceRect.offset(sourceLocation[0] - location[0], sourceLocation[1] - location[1]);
+    button.setHidden(true);
     WebAppTabs.addListener(this);
     openAnimator.animateTo(1f);
   }
@@ -284,7 +291,7 @@ public final class WebAppTabsOverlay extends View implements
   @Override
   public void onPopupDismiss (PopupLayout popup) {
     WebAppTabs.removeListener(this);
-    strip.setCardsHidden(false);
+    button.setHidden(false);
   }
 
   private void close (boolean fade) {
@@ -431,7 +438,8 @@ public final class WebAppTabsOverlay extends View implements
   }
 
   private float getPaddingBottomOffset () {
-    return WebAppTabs.getStripHeight(true) + activity.getRootView().getSystemInsetsWithoutIme().bottom;
+    return MainNavigationBar.getBarTotalHeight() +
+      activity.getRootView().getSystemInsetsWithoutIme().bottom;
   }
 
   private float getCardWidth () {
@@ -472,13 +480,13 @@ public final class WebAppTabsOverlay extends View implements
     final float centerX = width / 2f;
     final float stackBottom = height - getPaddingBottomOffset() - cardHeight * .26f;
     final boolean fade = isClosing && fadeOnClose;
-    // Pulling the stack down past its start folds the cards back towards the strip
+    // Pulling the stack down past its start folds the cards back into the button
     final float pull = window > 0f ?
       MathUtils.clamp((scrollMin - offset) / (window * .15f) * .2f) :
       0f;
     final float expand = fade ? 1f : open * (1f - pull);
     final float alpha = fade ? open : 1f;
-    final int stripCardColor = WebAppTabsView.getCardColor();
+    final int buttonColor = button.getColor();
 
     for (int i = cards.size() - 1; i >= 0; i--) {
       Card card = cards.get(i);
@@ -493,13 +501,11 @@ public final class WebAppTabsOverlay extends View implements
       float y = top + (stackBottom - top) * scroll;
       rect.set(centerX - cardWidth / 2f, y, centerX + cardWidth / 2f, y + cardHeight);
       if (expand < 1f) {
-        strip.getCardBounds(stripRect, Math.round(index));
-        stripRect.offset(stripOffsetX, stripOffsetY);
         rect.set(
-          MathUtils.fromTo(stripRect.left, rect.left, expand),
-          MathUtils.fromTo(stripRect.top, rect.top, expand),
-          MathUtils.fromTo(stripRect.right, rect.right, expand),
-          MathUtils.fromTo(stripRect.bottom, rect.bottom, expand)
+          MathUtils.fromTo(sourceRect.left, rect.left, expand),
+          MathUtils.fromTo(sourceRect.top, rect.top, expand),
+          MathUtils.fromTo(sourceRect.right, rect.right, expand),
+          MathUtils.fromTo(sourceRect.bottom, rect.bottom, expand)
         );
       }
       if (rect.top > height || rect.bottom < 0f) {
@@ -511,14 +517,15 @@ public final class WebAppTabsOverlay extends View implements
       if (cardAlpha <= 0f) {
         continue;
       }
-      drawCard(c, card, expand, cardAlpha, stripCardColor);
+      drawCard(c, card, expand, cardAlpha, buttonColor);
     }
 
     drawCloseAllButton(c, width, paddingTop, alpha * open);
   }
 
-  private void drawCard (Canvas c, Card card, float expand, float alpha, int stripCardColor) {
-    final float radius = Screen.dp(WebAppTabsView.CARD_RADIUS);
+  private void drawCard (Canvas c, Card card, float expand, float alpha, int buttonColor) {
+    final float radius =
+      MathUtils.fromTo(button.getRadius(), Screen.dp(WebAppTabsView.CARD_RADIUS), expand);
     final float headerHeight = Screen.dp(HEADER_HEIGHT);
     final int saveCount = c.save();
 
@@ -568,7 +575,7 @@ public final class WebAppTabsOverlay extends View implements
     }
 
     c.scale(1f, headerScale, rect.centerX(), rect.top);
-    final int headerColor = ColorUtils.fromToArgb(stripCardColor, card.tabColor, expand);
+    final int headerColor = ColorUtils.fromToArgb(buttonColor, card.tabColor, expand);
     fillPaint.setColor(ColorUtils.alphaColor(alpha, headerColor));
     c.drawRect(rect.left, rect.top, rect.right, rect.top + headerHeight, fillPaint);
 
@@ -849,7 +856,7 @@ public final class WebAppTabsOverlay extends View implements
       if (!isReady()) {
         return;
       }
-      // Front card first, the order of the strip
+      // Front card first, the newest app
       for (int i = 0; i < cards.size(); i++) {
         if (isAccessible(cards.get(i))) {
           virtualViewIds.add(i);

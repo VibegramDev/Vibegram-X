@@ -20,6 +20,7 @@ import android.content.ComponentCallbacks2;
 import android.content.res.Configuration;
 import android.view.View;
 
+import androidx.annotation.ColorInt;
 import androidx.annotation.NonNull;
 import androidx.annotation.UiThread;
 import androidx.collection.SparseArrayCompat;
@@ -30,9 +31,7 @@ import org.thunderdog.challegram.telegram.GlobalAccountListener;
 import org.thunderdog.challegram.telegram.Tdlib;
 import org.thunderdog.challegram.telegram.TdlibAccount;
 import org.thunderdog.challegram.telegram.TdlibManager;
-import org.thunderdog.challegram.tool.Screen;
 import org.thunderdog.challegram.widget.RootFrameLayout;
-import org.thunderdog.challegram.widget.MainNavigationBar;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -46,15 +45,26 @@ import me.vkryl.core.reference.ReferenceList;
  */
 @UiThread
 public final class WebAppTabs {
-  interface Listener {
+  public interface Listener {
     void onTabsChanged (int accountId);
   }
 
-  private static final int MAX_TABS = 5;
+  /** Floating button of the minimized apps, the overlay of all of them grows out of it. */
+  public interface Button {
+    View getView ();
 
-  /** Height of the strip with one tab and with a stack of tabs. */
-  /** The tab under the newest one peeks out above it by this much. */
-  static final float STACK_SHIFT = 8f;
+    /** Space between the bounds of the view and the drawn button. */
+    int getInset ();
+
+    float getRadius ();
+
+    @ColorInt int getColor ();
+
+    /** The overlay of all apps replaces the button while it is shown. */
+    void setHidden (boolean isHidden);
+  }
+
+  private static final int MAX_TABS = 5;
 
   private static final SparseArrayCompat<ArrayList<WebAppTab>> tabs = new SparseArrayCompat<>();
   // Without the cached iterator: a listener may change the tabs while they are being notified
@@ -163,23 +173,27 @@ public final class WebAppTabs {
     return list != null ? Collections.unmodifiableList(list) : Collections.emptyList();
   }
 
-  public static int getStripHeight (int accountId) {
+  public static int count (int accountId) {
     ArrayList<WebAppTab> list = tabs.get(accountId);
-    int count = list != null ? list.size() : 0;
-    if (count == 0) {
-      return 0;
-    }
-    return getStripHeight(count > 1);
-  }
-
-  /** The tab card has the height and the margins of the floating composer (and of the main screen bar). */
-  static int getStripHeight (boolean stack) {
-    return MainNavigationBar.getBarHeight() + MainNavigationBar.getBarBottomMargin() + (stack ? Screen.dp(STACK_SHIFT) : 0);
+    return list != null ? list.size() : 0;
   }
 
   /**
-   * Adds the strip of tabs to the activity, right above its content, so popups added later
-   * stay above it. The strip hides itself while the content is covered.
+   * Tap on the floating button: reopens the only app or shows all of them. A long press shows all
+   * of them, also a single one, to close it without opening.
+   */
+  public static void open (BaseActivity activity, int accountId, Button button, boolean showAll) {
+    List<WebAppTab> list = list(accountId);
+    if (list.size() == 1 && !showAll) {
+      list.get(0).restoreFromTab();
+    } else if (!list.isEmpty() && WebApp.isSupported()) {
+      WebAppTabsOverlay.show(activity, accountId, button);
+    }
+  }
+
+  /**
+   * Adds the floating button to the activity, right above its content, so popups added later
+   * stay above it. The button hides itself while the content is covered.
    */
   public static void attach (BaseActivity activity) {
     if (!isObserving) {
@@ -189,20 +203,20 @@ public final class WebAppTabs {
     }
     RootFrameLayout rootView = activity.getRootView();
     View contentView = activity.getContentView();
-    WebAppTabsView stripView = new WebAppTabsView(activity);
+    WebAppTabsView buttonView = new WebAppTabsView(activity);
     int index = rootView.indexOfChild(contentView);
     if (index != -1) {
-      rootView.addView(stripView, index + 1);
+      rootView.addView(buttonView, index + 1);
     } else {
-      rootView.addView(stripView);
+      rootView.addView(buttonView);
     }
   }
 
-  static void addListener (Listener listener) {
+  public static void addListener (Listener listener) {
     listeners.add(listener);
   }
 
-  static void removeListener (Listener listener) {
+  public static void removeListener (Listener listener) {
     listeners.remove(listener);
   }
 

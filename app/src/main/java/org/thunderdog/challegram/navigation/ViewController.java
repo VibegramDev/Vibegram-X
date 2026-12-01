@@ -115,6 +115,7 @@ import org.thunderdog.challegram.widget.CustomTextView;
 import org.thunderdog.challegram.widget.EmojiTextView;
 import org.thunderdog.challegram.widget.ForceTouchView;
 import org.thunderdog.challegram.widget.InfiniteRecyclerView;
+import org.thunderdog.challegram.widget.MainNavigationBar;
 import org.thunderdog.challegram.widget.MaterialEditText;
 import org.thunderdog.challegram.widget.MaterialEditTextGroup;
 import org.thunderdog.challegram.widget.M3StateLayerDrawable;
@@ -1246,10 +1247,23 @@ public abstract class ViewController<T> implements Future<View>, ThemeChangeList
 
   /**
    * The screen fades its content into the surface under a floating container at its bottom (message composer, dock),
-   * down to the bottom edge: the strip of mini app tabs below that container then draws only its shadow.
+   * down to the bottom edge.
    */
   public boolean hasBottomScrim () {
     return false;
+  }
+
+  /** The screen shows the button of minimized mini apps among its own floating buttons (a chat). */
+  public boolean hasOwnMiniAppsButton () {
+    return false;
+  }
+
+  /**
+   * Space above the system inset that the floating button of minimized mini apps in the bottom end
+   * corner leaves free: the floating container at the bottom of the screen, 0 when it is free.
+   */
+  public int getMiniAppsButtonInset () {
+    return hasBottomScrim() ? MainNavigationBar.getBarTotalHeight() : 0;
   }
 
   protected void onBottomInsetChanged (int extraBottomInset, int extraBottomInsetWithoutIme, boolean isImeInset) {

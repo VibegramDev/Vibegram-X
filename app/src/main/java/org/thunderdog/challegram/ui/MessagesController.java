@@ -310,6 +310,7 @@ import me.vkryl.core.lambda.RunnableData;
 import tgx.td.ChatId;
 import org.thunderdog.challegram.stars.PaidMessages;
 import org.thunderdog.challegram.webapp.WebApp;
+import org.thunderdog.challegram.webapp.WebAppTabs;
 import tgx.td.MessageId;
 import tgx.td.Td;
 import tgx.td.TdConstants;
@@ -413,6 +414,9 @@ public class MessagesController extends ViewController<MessagesController.Argume
   private CircleCounterBadgeView goToNextFoundMessageButtonBadge, goToPrevFoundMessageButtonBadge;
   private FrameLayoutFix scrollToBottomButtonWrap, mentionButtonWrap, reactionsButtonWrap;
   private CircleButton scrollToBottomButton, mentionButton, reactionsButton;
+  private FrameLayoutFix miniAppsButtonWrap;
+  private CircleButton miniAppsButton;
+  private CounterBadgeView miniAppsCountView;
   private CounterBadgeView unreadCountView, mentionCountView, reactionsCountView;
 
   public MessagesController (Context context, Tdlib tdlib) {
@@ -1317,6 +1321,36 @@ public class MessagesController extends ViewController<MessagesController.Argume
     scrollToBottomButtonWrap.addView(unreadCountView);
     scrollToBottomButton.setTag(unreadCountView);
 
+    // Minimized mini apps: the bottom button of the stack
+
+    params = new RelativeLayout.LayoutParams(Screen.dp(118f),
+      Screen.dp(FLOATING_BUTTON_SIZE + FLOATING_BUTTON_PADDING * 2 + 18f));
+    params.addRule(RelativeLayout.ALIGN_PARENT_RIGHT);
+    params.addRule(RelativeLayout.ABOVE, R.id.msg_bottom);
+    params.rightMargin = params.bottomMargin = Screen.dp(16f) - padding;
+
+    miniAppsButtonWrap = new FrameLayoutFix(context);
+    miniAppsButtonWrap.setLayoutParams(params);
+    miniAppsButtonWrap.setAlpha(0f);
+    miniAppsButtonWrap.setVisibility(View.GONE);
+
+    fparams = FrameLayoutFix.newParams(buttonSize, buttonSize, Gravity.RIGHT | Gravity.BOTTOM);
+    miniAppsButton = new CircleButton(context);
+    miniAppsButton.setOnClickListener(v -> openMiniApps(false));
+    miniAppsButton.setOnLongClickListener(v -> openMiniApps(true));
+    addThemeInvalidateListener(miniAppsButton);
+    miniAppsButton.initSquare(R.drawable.vg_bot_webview_20, FLOATING_BUTTON_CORNER,
+      FLOATING_BUTTON_PADDING, ColorId.circleButtonChat, ColorId.circleButtonChatIcon);
+    miniAppsButton.setLayoutParams(fparams);
+    miniAppsButtonWrap.addView(miniAppsButton);
+
+    fparams = FrameLayoutFix.newParams(fparams.width, fparams.height,
+      Gravity.RIGHT | Gravity.BOTTOM);
+    miniAppsCountView = new CounterBadgeView(context);
+    miniAppsCountView.setLayoutParams(fparams);
+    addThemeInvalidateListener(miniAppsCountView);
+    miniAppsButtonWrap.addView(miniAppsCountView);
+
     // Reaction button
 
     params = new RelativeLayout.LayoutParams(Screen.dp(118f), Screen.dp(FLOATING_BUTTON_SIZE + FLOATING_BUTTON_PADDING * 2 + 18f));
@@ -1800,8 +1834,11 @@ public class MessagesController extends ViewController<MessagesController.Argume
     contentView.addView(reactionsButtonWrap);
     contentView.addView(mentionButtonWrap);
     contentView.addView(scrollToBottomButtonWrap);
+    contentView.addView(miniAppsButtonWrap);
     contentView.addView(goToNextFoundMessageButtonBadge);
     contentView.addView(goToPrevFoundMessageButtonBadge);
+    WebAppTabs.addListener(miniAppsListener);
+    updateMiniAppsButton(false);
 
     if (previewMode == PREVIEW_MODE_NONE) {
       contentView.addView(emojiButton);
@@ -5008,6 +5045,7 @@ public class MessagesController extends ViewController<MessagesController.Argume
     if (topicTabs != null) {
       topicTabs.destroy();
     }
+    WebAppTabs.removeListener(miniAppsListener);
     resetSelectableControl();
 
     discardAttachedFiles(false);
@@ -7369,6 +7407,61 @@ public class MessagesController extends ViewController<MessagesController.Argume
     unreadCountView.setCounter(unreadCount, isMuted, animated);
   }
 
+  private static final int ANIMATOR_MINI_APPS_BUTTON = 23;
+  private final BoolAnimator miniAppsButtonVisible =
+    new BoolAnimator(ANIMATOR_MINI_APPS_BUTTON, this, AnimatorUtils.DECELERATE_INTERPOLATOR, 180L);
+  private final WebAppTabs.Listener miniAppsListener = accountId -> {
+    if (accountId == tdlib.id()) {
+      updateMiniAppsButton(isFocused());
+    }
+  };
+  private final WebAppTabs.Button miniAppsButtonSource = new WebAppTabs.Button() {
+    @Override
+    public View getView () {
+      return miniAppsButton;
+    }
+
+    @Override
+    public int getInset () {
+      return Screen.dp(FLOATING_BUTTON_PADDING);
+    }
+
+    @Override
+    public float getRadius () {
+      return Screen.dp(FLOATING_BUTTON_CORNER);
+    }
+
+    @Override
+    public int getColor () {
+      return Theme.getColor(ColorId.circleButtonChat);
+    }
+
+    @Override
+    public void setHidden (boolean isHidden) {
+      miniAppsButton.setVisibility(isHidden ? View.INVISIBLE : View.VISIBLE);
+      miniAppsCountView.setVisibility(isHidden ? View.INVISIBLE : View.VISIBLE);
+    }
+  };
+
+  @Override
+  public boolean hasOwnMiniAppsButton () {
+    return true;
+  }
+
+  private void updateMiniAppsButton (boolean animated) {
+    int count = isInForceTouchMode() ? 0 : WebAppTabs.count(tdlib.id());
+    if (count > 0) {
+      boolean animateCount = animated && miniAppsButtonVisible.getFloatValue() > 0f;
+      miniAppsCountView.setCounter(count, false, animateCount);
+    }
+    miniAppsButtonVisible.setValue(count > 0, animated);
+  }
+
+  private boolean openMiniApps (boolean showAll) {
+    WebAppTabs.open(context(), tdlib.id(), miniAppsButtonSource, showAll);
+    return true;
+  }
+
   private static final int ANIMATOR_MENTION_BUTTON = 7;
   private FactorAnimator mentionButtonAnimator;
   private boolean mentionButtonVisible;
@@ -7986,6 +8079,12 @@ public class MessagesController extends ViewController<MessagesController.Argume
   }
 
   private float getButtonsOffset () {
+    return getMiniAppsButtonOffset() +
+      miniAppsButtonVisible.getFloatValue() * getFloatingButtonStep();
+  }
+
+  /** The bottom slot of the floating buttons, taken by the button of minimized mini apps. */
+  private float getMiniAppsButtonOffset () {
     return getReplyOffset() + getAttachedFilesOffset() + getSearchControlsOffset() + getKeyboardOffset() + (bottomWrap.getVisibility() == View.VISIBLE ? 0 : extraBottomInsetWithoutIme);
   }
 
@@ -8035,6 +8134,9 @@ public class MessagesController extends ViewController<MessagesController.Argume
     float offsetY = -getButtonsOffset();
     if (scrollToBottomButtonWrap != null) {
       scrollToBottomButtonWrap.setTranslationY(offsetY);
+    }
+    if (miniAppsButtonWrap != null) {
+      miniAppsButtonWrap.setTranslationY(-getMiniAppsButtonOffset());
     }
     if (mentionButtonWrap != null) {
       mentionButtonWrap.setTranslationY(getMentionButtonY());
@@ -9969,6 +10071,12 @@ public class MessagesController extends ViewController<MessagesController.Argume
       }
       case ANIMATOR_MENTION_BUTTON: {
         setMentionButtonFactor(factor);
+        checkScrollButtonOffsets();
+        break;
+      }
+      case ANIMATOR_MINI_APPS_BUTTON: {
+        miniAppsButtonWrap.setAlpha(MathUtils.clamp(factor));
+        miniAppsButtonWrap.setVisibility(factor > 0f ? View.VISIBLE : View.GONE);
         checkScrollButtonOffsets();
         break;
       }
