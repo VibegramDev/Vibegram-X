@@ -658,16 +658,10 @@ public class WebAppController extends ViewController<WebAppController.Args> impl
 
   // Layout
 
-  private int getTabsHeight () {
-    // The strip of other minimized apps stays visible under an open sheet.
-    return WebAppTabs.getStripHeight(tdlib.id());
-  }
-
   private void updatePositions (int width, int height) {
     final int headerHeight = HeaderView.getSize(false);
     final boolean isLandscape = width > height;
-    bottomPadding = isPageUnderNavigationBar() ? 0 :
-      Math.max(insets.bottom, insetsWithoutIme.bottom + getTabsHeight());
+    bottomPadding = isPageUnderNavigationBar() ? 0 : insets.bottom;
     final int available = height - bottomPadding;
     expandedTop = insets.top + headerHeight - Screen.dp(HANDLE_AREA);
     compactTop = Math.max(expandedTop, isLandscape ? available / 3.5f : available / 5f * 2f);
@@ -677,12 +671,10 @@ public class WebAppController extends ViewController<WebAppController.Args> impl
 
   /**
    * In fullscreen the page goes under the navigation bar, as in the official client, and gets its
-   * height as the bottom safe area. The buttons, the keyboard and the strip of minimized apps keep
-   * the page above them.
+   * height as the bottom safe area. The buttons and the keyboard keep the page above them.
    */
   private boolean isPageUnderNavigationBar () {
-    return isFullscreen && !isKeyboardVisible() && buttonsView.getTargetHeight() == 0 &&
-      getTabsHeight() == 0;
+    return isFullscreen && !isKeyboardVisible() && buttonsView.getTargetHeight() == 0;
   }
 
   private float getPositionTop (int position) {
@@ -795,12 +787,7 @@ public class WebAppController extends ViewController<WebAppController.Args> impl
       return false;
     }
     // Tablet split: the left pane stays usable beside the app in the right pane.
-    if (sheetLayout.isPaneSheet && x < sheetLayout.sheetLeft) {
-      return true;
-    }
-    // Touches on the strip of other minimized apps reach it.
-    return getTabsHeight() > 0 &&
-      y >= sheetLayout.getMeasuredHeight() - insetsWithoutIme.bottom - getTabsHeight();
+    return sheetLayout.isPaneSheet && x < sheetLayout.sheetLeft;
   }
 
   private @Nullable ViewController<?> paneScreen;
@@ -2514,11 +2501,10 @@ public class WebAppController extends ViewController<WebAppController.Args> impl
         openFactor = MathUtils.clamp(1f - (sheetTop - compactTop) / (hiddenTop - compactTop));
       }
       final int dimAlpha = (int) (DIM_ALPHA * openFactor * (1f - fullscreen));
-      final int dimBottom = height - (insetsWithoutIme.bottom + getTabsHeight());
       if (dimAlpha > 0) {
         paint.setColor(Color.argb(dimAlpha, 0, 0, 0));
         // Not over the left pane of the tablet split: it stays usable
-        c.drawRect(isPaneSheet ? left : 0, 0, width, dimBottom, paint);
+        c.drawRect(isPaneSheet ? left : 0, 0, width, height - insetsWithoutIme.bottom, paint);
       }
 
       final float radius = M3Sheets.radius() * (1f - header);
@@ -2540,7 +2526,7 @@ public class WebAppController extends ViewController<WebAppController.Args> impl
       }
 
       final int navigationTop = height - bottomPadding;
-      if (openFactor > 0f && getTabsHeight() == 0) {
+      if (openFactor > 0f) {
         paint.setColor(ColorUtils.alphaColor(openFactor, bottomBarColor));
         c.drawRect(isPaneSheet ? left : 0, navigationTop, width, height, paint);
       }
