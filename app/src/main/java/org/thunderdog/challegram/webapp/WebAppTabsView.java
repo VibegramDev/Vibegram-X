@@ -344,15 +344,20 @@ public final class WebAppTabsView extends View implements
 
   @Override
   public boolean onPreDraw () {
-    NavigationController navigation = activity.navigation();
-    ViewController<?> current = navigation != null ? navigation.getCurrentStackItem() : null;
-    View dock = current != null ? current.getMiniAppsDock() : null;
-    setOnScreen(dock != null && dock.isShown());
+    View dock = findDock();
+    setOnScreen(dock != null);
     setContentCovered(checkContentCovered());
-    if (isOnScreen) {
+    if (dock != null) {
       placeNextToDock(dock);
     }
     return true;
+  }
+
+  private @Nullable View findDock () {
+    NavigationController navigation = activity.navigation();
+    ViewController<?> current = navigation != null ? navigation.getCurrentStackItem() : null;
+    View dock = current != null ? current.getMiniAppsDock() : null;
+    return dock != null && dock.isShown() ? dock : null;
   }
 
   /** Centered on the dock vertically, at its end, like the search button of the iOS tab bar. */
@@ -388,7 +393,12 @@ public final class WebAppTabsView extends View implements
   private void setOnScreen (boolean isOnScreen) {
     if (this.isOnScreen != isOnScreen) {
       this.isOnScreen = isOnScreen;
-      updateVisibility(true);
+      if (!isOnScreen) {
+        cancelLongPress();
+        setPressed(false);
+      }
+      // The dock can move to the old button's position as soon as the anchor is lost.
+      updateVisibility(isOnScreen);
     }
   }
 
@@ -479,10 +489,10 @@ public final class WebAppTabsView extends View implements
     setScaleY(scale);
   }
 
-  /** A dock faded out (search) takes the button with it, touches go through then. */
   @Override
   public boolean dispatchTouchEvent (MotionEvent event) {
-    return dockAlpha > 0f && super.dispatchTouchEvent(event);
+    return visibleAnimator.getValue() && dockAlpha > 0f && findDock() != null &&
+      super.dispatchTouchEvent(event);
   }
 
   @Override

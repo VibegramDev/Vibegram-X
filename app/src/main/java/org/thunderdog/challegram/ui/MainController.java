@@ -251,7 +251,11 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
         barHeight = getHeaderHeight();
         bottomMargin = height + getDockChipsRowBottom();
         if (isDockChipsInline() && navigationBar != null) {
-          int endMargin = navigationBar.getCompactBarWidth() + MainNavigationBar.getBarMargin() * 2 - Screen.dp(ViewPagerTopView.CHIP_INSET);
+          int endMargin = navigationBar.getCompactBarWidth() + MainNavigationBar.getBarMargin() * 2
+            - Screen.dp(ViewPagerTopView.CHIP_INSET);
+          if (miniAppsDockShift.getValue()) {
+            endMargin += getMiniAppsButtonSpace();
+          }
           leftMargin = Lang.rtl() ? endMargin : 0;
           rightMargin = Lang.rtl() ? 0 : endMargin;
         } else {
@@ -348,27 +352,43 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
   /** A dock section is shown under the dock: the button of minimized apps is only for chats. */
   private boolean isDockOverSection;
 
-  /** The centered dock and the button of minimized mini apps beside it fit into the screen. */
+  private static int getMiniAppsButtonSpace () {
+    return MainNavigationBar.getBarHeight() + MainNavigationBar.getDockButtonGap();
+  }
+
   private boolean hasRoomForMiniAppsButton () {
-    if (navigationBar == null || !isDockStyle() || isDockChipsInline() || isDockOverSection) {
+    if (navigationBar == null || !isDockStyle() || isDockOverSection) {
       return false;
     }
     View parent = (View) navigationBar.getParent();
-    int groupWidth = navigationBar.getCompactBarWidth() + MainNavigationBar.getDockButtonGap() +
-      MainNavigationBar.getBarHeight() + MainNavigationBar.getBarMargin() * 2;
+    int groupWidth = navigationBar.getCompactBarWidth() + getMiniAppsButtonSpace() +
+      MainNavigationBar.getBarMargin() * 2;
+    if (isDockChipsInline()) {
+      groupWidth += MainNavigationBar.getBarHeight();
+    }
     return parent != null && groupWidth <= parent.getWidth();
   }
 
   private void updateMiniAppsDockShift (boolean animated) {
-    miniAppsDockShift.setValue(WebAppTabs.count(tdlib.id()) > 0 && hasRoomForMiniAppsButton(),
-      animated && navigationBar != null && navigationBar.isShown());
+    boolean visible = WebAppTabs.count(tdlib.id()) > 0 && hasRoomForMiniAppsButton();
+    boolean inline = isDockChipsInline();
+    boolean visibilityChanged = miniAppsDockShift.getValue() != visible;
+    miniAppsDockShift.setValue(visible,
+      animated && !inline && navigationBar != null && navigationBar.isShown());
+    applyMiniAppsDockShift();
+    if (inline && visibilityChanged) {
+      updateBottomBarMargins();
+    }
   }
 
   private void applyMiniAppsDockShift () {
     if (navigationBar != null) {
-      float shift = (MainNavigationBar.getBarHeight() + MainNavigationBar.getDockButtonGap()) / 2f;
-      float factor = miniAppsDockShift.getFloatValue();
-      navigationBar.setTranslationX(shift * factor * (Lang.rtl() ? 1 : -1));
+      float shift = getMiniAppsButtonSpace() * (isDockChipsInline() ? 1f : .5f) *
+        miniAppsDockShift.getFloatValue() * (Lang.rtl() ? 1 : -1);
+      if (navigationBar.getTranslationX() != shift) {
+        navigationBar.setTranslationX(shift);
+        navigationScrim.invalidate();
+      }
     }
   }
 
@@ -427,7 +447,7 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
       if (navigationBar == null || navigationBar.getWidth() == 0) {
         return false;
       }
-      float left = navigationBar.getLeft() - view.getLeft();
+      float left = navigationBar.getX() - view.getLeft();
       float top = navigationBar.getTop() - view.getTop();
       out.set(left, top, left + navigationBar.getWidth(), top + navigationBar.getHeight());
       return true;
