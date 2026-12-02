@@ -28,7 +28,9 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
-import android.widget.RelativeLayout;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Space;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
@@ -380,17 +382,29 @@ public class PasswordController extends ViewController<PasswordController.Args> 
 
   @Override
   protected View onCreateView (Context context) {
-    final FrameLayoutFix contentView = new FrameLayoutFix(context);
+    LinearLayout.LayoutParams fieldParams = new LinearLayout.LayoutParams(
+      ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+    );
+    fieldParams.leftMargin = fieldParams.rightMargin = Screen.dp(16f);
+    ScrollView contentView = new ScrollView(context) {
+      @Override
+      protected void onMeasure (int widthMeasureSpec, int heightMeasureSpec) {
+        // Navigation applies the keyboard inset as padding, without resizing this view.
+        int visibleHeight = MeasureSpec.getSize(heightMeasureSpec) - getPaddingBottom();
+        int preferredHeight = Screen.smallestActualSide() - HeaderView.getSize(false);
+        fieldParams.topMargin = Math.max(0,
+          (Math.min(visibleHeight, preferredHeight) - Screen.dp(175f)) / 2);
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+      }
+    };
+    contentView.setFillViewport(true);
     ViewSupport.setThemedBackground(contentView, ColorId.filling, this);
 
-    final int topMargin = (Screen.smallestActualSide() - HeaderView.getSize(false) - Screen.dp(175f)) / 2;
+    LinearLayout form = new LinearLayout(context);
+    form.setOrientation(LinearLayout.VERTICAL);
+    contentView.addView(form);
 
-    FrameLayoutFix.LayoutParams params;
-
-    params = FrameLayoutFix.newParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.LEFT | Gravity.TOP);
-    params.topMargin = topMargin;
-    params.leftMargin = Screen.dp(16f);
-    params.rightMargin = Screen.dp(16f);
+    FrameLayoutFix actions = new FrameLayoutFix(context);
 
     editText = new MaterialEditTextGroup(context, tdlib);
     editText.getEditText().setImeOptions(EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_ACTION_DONE);
@@ -453,23 +467,30 @@ public class PasswordController extends ViewController<PasswordController.Args> 
         break;
       }
     }
-    editText.setLayoutParams(params);
-    contentView.addView(editText);
+    form.addView(editText, fieldParams);
 
     int padding = Screen.dp(4f);
-    params = FrameLayoutFix.newParams(Screen.dp(56f) + padding * 2, Screen.dp(56f) + padding * 2, Gravity.RIGHT | Gravity.BOTTOM);
-    params.rightMargin = params.bottomMargin = Screen.dp(16f) - padding;
+    int buttonSize = Screen.dp(56f) + padding * 2;
+    FrameLayoutFix.LayoutParams nextButtonParams = FrameLayoutFix.newParams(
+      buttonSize, buttonSize, Gravity.RIGHT | Gravity.BOTTOM
+    );
+    nextButtonParams.rightMargin = nextButtonParams.bottomMargin = Screen.dp(16f) - padding;
+    FrameLayoutFix.LayoutParams recoveryParams = FrameLayoutFix.newParams(
+      ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+      Gravity.LEFT | Gravity.BOTTOM
+    );
+    recoveryParams.rightMargin = buttonSize + nextButtonParams.rightMargin;
 
     nextButton = new CircleButton(context);
     addThemeInvalidateListener(nextButton);
     nextButton.setId(R.id.btn_done);
     nextButton.init(getDoneIcon(), 56f, 4f, ColorId.circleButtonRegular, ColorId.circleButtonRegularIcon);
     nextButton.setOnClickListener(this);
-    nextButton.setLayoutParams(params);
+    nextButton.setLayoutParams(nextButtonParams);
     nextButton.setAlpha(0f);
     nextButton.setScaleX(.6f);
     nextButton.setScaleY(.6f);
-    contentView.addView(nextButton);
+    actions.addView(nextButton);
 
     CharSequence hint = null;
 
@@ -565,49 +586,44 @@ public class PasswordController extends ViewController<PasswordController.Args> 
     }
 
     if (mode == MODE_TRANSFER_OWNERSHIP_CONFIRM || mode == MODE_UNLOCK_EDIT || mode == MODE_CUSTOM_CONFIRM || mode == MODE_CONFIRM || mode == MODE_LOGIN || mode == MODE_CODE || mode == MODE_CODE_CHANGE || mode == MODE_CODE_PHONE_CONFIRM || mode == MODE_CODE_EMAIL) {
-      RelativeLayout forgotWrap = new RelativeLayout(context);
-      forgotWrap.setLayoutParams(FrameLayoutFix.newParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.LEFT | Gravity.BOTTOM));
+      LinearLayout recovery = new LinearLayout(context);
+      recovery.setOrientation(LinearLayout.VERTICAL);
 
-      RelativeLayout.LayoutParams rp;
+      FrameLayoutFix resetStatus = new FrameLayoutFix(context);
+      resetStatus.addView(cancelResetView, FrameLayoutFix.newParams(
+        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM
+      ));
+      resetStatus.addView(resetWaitView, FrameLayoutFix.newParams(
+        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM
+      ));
+      recovery.addView(resetStatus);
 
-      rp = new RelativeLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+      LinearLayout recoveryAction = new LinearLayout(context);
+      recoveryAction.setGravity(Gravity.CENTER_VERTICAL);
       forgotView.setPadding(Screen.dp(16f), Screen.dp(6f), Screen.dp(12f), Screen.dp(16f));
-      rp.addRule(RelativeLayout.ALIGN_PARENT_BOTTOM);
-      forgotView.setLayoutParams(rp);
-      forgotWrap.addView(forgotView);
-
-      rp = new RelativeLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-      rp.addRule(RelativeLayout.ABOVE, R.id.btn_forgotPassword);
-      cancelResetView.setLayoutParams(rp);
-      forgotWrap.addView(cancelResetView);
-
-      rp = new RelativeLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-      rp.addRule(RelativeLayout.ABOVE, R.id.btn_forgotPassword);
-      resetWaitView.setLayoutParams(rp);
-      forgotWrap.addView(resetWaitView);
-
-      rp = new RelativeLayout.LayoutParams(Screen.dp(16f), Screen.dp(16f));
-      rp.addRule(RelativeLayout.CENTER_VERTICAL);
-      rp.addRule(RelativeLayout.RIGHT_OF, R.id.btn_forgotPassword);
-
+      recoveryAction.addView(forgotView, new LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, 1f
+      ));
       progressView = new ProgressComponentView(context);
       progressView.initMedium(0f);
       progressView.setProgressColor(Theme.getColor(ColorId.textNeutral));
       addThemeTextColorListener(progressView, ColorId.textNeutral);
       progressView.setAlpha(0f);
-      progressView.setLayoutParams(rp);
-      forgotWrap.addView(progressView);
-
-      contentView.addView(forgotWrap);
+      int progressSize = Screen.dp(16f);
+      recoveryAction.addView(progressView, new LinearLayout.LayoutParams(
+        progressSize, progressSize
+      ));
+      recovery.addView(recoveryAction);
+      actions.addView(recovery, recoveryParams);
     } else {
-      forgotView.setLayoutParams(FrameLayoutFix.newParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.LEFT | Gravity.BOTTOM));
-      contentView.addView(forgotView);
+      actions.addView(forgotView, recoveryParams);
     }
 
-    params = FrameLayoutFix.newParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-    params.leftMargin = params.rightMargin = Screen.dp(16f);
-    // Outlined field: 8dp label half + 56dp container (was a 60dp underlined field).
-    params.topMargin = topMargin + Screen.dp(64f) + Screen.dp(14f);
+    LinearLayout.LayoutParams hintParams = new LinearLayout.LayoutParams(
+      ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+    );
+    hintParams.leftMargin = hintParams.rightMargin = Screen.dp(16f);
+    hintParams.topMargin = Screen.dp(14f);
 
     hintView = new NoScrollTextView(context);
     hintView.setMovementMethod(LinkMovementMethod.getInstance());
@@ -619,14 +635,16 @@ public class PasswordController extends ViewController<PasswordController.Args> 
     hintView.setTextColor(Theme.textDecentColor());
     addThemeTextColorListener(hintView, ColorId.textLight);
     hintView.setTypeface(Fonts.getRobotoRegular());
-    hintView.setLayoutParams(params);
+    hintView.setLayoutParams(hintParams);
 
     if (hint != null) {
       hintView.setText(hint);
     } else {
       hintView.setAlpha(0f);
     }
-    contentView.addView(hintView);
+    form.addView(hintView);
+    form.addView(new Space(context), new LinearLayout.LayoutParams(0, 0, 1f));
+    form.addView(actions);
 
     setLockFocusView(editText.getEditText());
 
