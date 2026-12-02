@@ -567,8 +567,12 @@ public class VideoPlayerView implements Player.Listener, CallManager.CurrentCall
     if (this.trimStartUs != trimStartUs || this.trimEndUs != trimEndUs) {
       this.trimStartUs = trimStartUs;
       this.trimEndUs = trimEndUs;
-      if (trimStartUs != -1 && trimEndUs != -1) {
-        setDataSource(new ClippingMediaSource(originalSource, trimStartUs, trimEndUs), resumePositionMs);
+      if (trimStartUs != -1) {
+        long endPositionUs = trimEndUs == -1 ? C.TIME_END_OF_SOURCE : trimEndUs;
+        setDataSource(
+          new ClippingMediaSource(originalSource, trimStartUs, endPositionUs),
+          resumePositionMs
+        );
       } else {
         setDataSource(originalSource, resumePositionMs);
       }

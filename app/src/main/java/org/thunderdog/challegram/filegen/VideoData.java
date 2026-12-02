@@ -51,6 +51,8 @@ import me.vkryl.core.collection.SparseLongArray;
 import me.vkryl.core.lambda.RunnableLong;
 
 public class VideoData {
+  private static final double MIN_TRIM_DURATION = 0.5;
+
   private final String sourcePath;
 
   @Nullable
@@ -241,12 +243,9 @@ public class VideoData {
     return frameRate;
   }
 
-  public boolean canTrim () {
-    return accurateDuration > 0 && hasMinimumSampleCount;
-  }
-
-  public boolean needCorrectTrimToSyncSample (boolean withTranscoding) {
-    return true; // !withTranscoding;
+  public boolean canTrim (boolean withTranscoding) {
+    return withTranscoding ? accurateDuration > MIN_TRIM_DURATION :
+      accurateDuration > 0 && hasMinimumSampleCount;
   }
 
   public double findClosestSync (double time) {
@@ -254,27 +253,31 @@ public class VideoData {
   }
 
   public double correctStartTime (double startTime, double endTime, boolean withTranscoding) {
-    if (needCorrectTrimToSyncSample(withTranscoding)) {
-      startTime = Math.min(endTime, correctTimeToSyncSample(startTime, TRIM_MODE_CLOSEST));
-      while (startTime != 0 && (startTime == endTime || (endTime - startTime) < 0.5)) {
-        double newStartTime = correctTimeToSyncSample(startTime, TRIM_MODE_PREV);
-        if (newStartTime == startTime)
-          break;
-        startTime = newStartTime;
+    if (withTranscoding) {
+      return Math.min(startTime, Math.max(0, endTime - MIN_TRIM_DURATION));
+    }
+    startTime = Math.min(endTime, correctTimeToSyncSample(startTime, TRIM_MODE_CLOSEST));
+    while (startTime != 0 && endTime - startTime < MIN_TRIM_DURATION) {
+      double newStartTime = correctTimeToSyncSample(startTime, TRIM_MODE_PREV);
+      if (newStartTime == startTime) {
+        break;
       }
+      startTime = newStartTime;
     }
     return startTime;
   }
 
   public double correctEndTime (double startTime, double endTime, boolean withTranscoding) {
-    if (needCorrectTrimToSyncSample(withTranscoding)) {
-      endTime = Math.max(startTime, correctTimeToSyncSample(endTime, TRIM_MODE_CLOSEST));
-      while (startTime == endTime || (endTime - startTime) < 0.5) {
-        double newEndTime = correctTimeToSyncSample(endTime, TRIM_MODE_NEXT);
-        if (endTime == newEndTime)
-          break;
-        endTime = newEndTime;
+    if (withTranscoding) {
+      return Math.max(endTime, Math.min(accurateDuration, startTime + MIN_TRIM_DURATION));
+    }
+    endTime = Math.max(startTime, correctTimeToSyncSample(endTime, TRIM_MODE_CLOSEST));
+    while (endTime - startTime < MIN_TRIM_DURATION) {
+      double newEndTime = correctTimeToSyncSample(endTime, TRIM_MODE_NEXT);
+      if (endTime == newEndTime) {
+        break;
       }
+      endTime = newEndTime;
     }
     return endTime;
   }

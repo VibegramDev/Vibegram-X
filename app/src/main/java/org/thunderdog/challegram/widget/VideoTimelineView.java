@@ -69,9 +69,11 @@ public class VideoTimelineView extends View implements Destroyable, FactorAnimat
     return false;
   });
   private final Rect srcRect = new Rect();
+  private final boolean trimWithTranscoding;
 
-  public VideoTimelineView (Context context) {
+  public VideoTimelineView (Context context, boolean trimWithTranscoding) {
     super(context);
+    this.trimWithTranscoding = trimWithTranscoding;
   }
 
   private int frameCount;
@@ -81,6 +83,10 @@ public class VideoTimelineView extends View implements Destroyable, FactorAnimat
       this.frameCount = frameCount;
       getFramesIfNeeded();
     }
+  }
+
+  private int getTimelineLeft () {
+    return getPaddingLeft() + getAddPaddingHorizontal();
   }
 
   private int getTimelineWidth () {
@@ -265,14 +271,22 @@ public class VideoTimelineView extends View implements Destroyable, FactorAnimat
         normalizedStart = this.normalizedStart;
         if (normalizedStart == -1)
           normalizedStart = 0;
-        normalizedEnd = videoData.correctEndTime(normalizedStart, getCurrentEnd(), true);
+        normalizedEnd = videoData.correctEndTime(
+          normalizedStart,
+          getCurrentEnd(),
+          trimWithTranscoding
+        );
         endFactor.animateTo((float) (normalizedEnd / totalDuration));
       } else {
         endFactor.cancel();
         normalizedEnd = this.normalizedEnd;
         if (normalizedEnd == -1)
           normalizedEnd = totalDuration;
-        normalizedStart = videoData.correctStartTime(getCurrentStart(), normalizedEnd, true);
+        normalizedStart = videoData.correctStartTime(
+          getCurrentStart(),
+          normalizedEnd,
+          trimWithTranscoding
+        );
         startFactor.animateTo((float) (normalizedStart / totalDuration));
       }
       if (this.normalizedStart != normalizedStart || this.normalizedEnd != normalizedEnd) {
@@ -309,7 +323,7 @@ public class VideoTimelineView extends View implements Destroyable, FactorAnimat
     switch (mode) {
       case SLIDE_MODE_END:
         return endProvider != null ? endProvider : (endProvider = (targetView, outRect) -> {
-          final int paddingLeft = getPaddingLeft() + getAddPaddingHorizontal();
+          final int paddingLeft = getTimelineLeft();
           final int timelineWidth = getTimelineWidth();
           outRect.left = (int) (paddingLeft + endFactor.getFactor() * timelineWidth);
           outRect.right = outRect.left + getAddPaddingHorizontal();
@@ -318,7 +332,7 @@ public class VideoTimelineView extends View implements Destroyable, FactorAnimat
         });
       case SLIDE_MODE_START:
         return startProvider != null ? startProvider : (startProvider = (targetView, outRect) -> {
-          final int paddingLeft = getPaddingLeft() + getAddPaddingHorizontal();
+          final int paddingLeft = getTimelineLeft();
           final int timelineWidth = getTimelineWidth();
           outRect.right = (int) (paddingLeft + startFactor.getFactor() * timelineWidth);
           outRect.left = outRect.right - getAddPaddingHorizontal();
@@ -353,7 +367,7 @@ public class VideoTimelineView extends View implements Destroyable, FactorAnimat
   @Override
   public boolean onTouchEvent (MotionEvent e) {
     float x = e.getX();
-    final int paddingLeft = getPaddingLeft();
+    final int paddingLeft = getTimelineLeft();
     final int timelineWidth = getTimelineWidth();
     final float startX = paddingLeft + startFactor.getFactor() * timelineWidth;
     final float endX = paddingLeft + endFactor.getFactor() * timelineWidth;
@@ -390,7 +404,8 @@ public class VideoTimelineView extends View implements Destroyable, FactorAnimat
         }
 
         if (slideMode != SLIDE_MODE_NONE) {
-          if ((slideMode == SLIDE_MODE_START || slideMode == SLIDE_MODE_END) && (totalDuration <= 0 || !videoData.canTrim())) {
+          if ((slideMode == SLIDE_MODE_START || slideMode == SLIDE_MODE_END) &&
+              (totalDuration <= 0 || !videoData.canTrim(trimWithTranscoding))) {
             BaseActivity context = UI.getContext(getContext());
             context.tooltipManager().builder(this).locate(locationProvider(slideMode)).color(forcedTheme != null ? context.tooltipManager().overrideColorProvider(forcedTheme) : null).show(null, R.string.VideoTrimUnsupported).hideDelayed();
             slideMode = SLIDE_MODE_NONE;
@@ -641,7 +656,7 @@ public class VideoTimelineView extends View implements Destroyable, FactorAnimat
 
   @Override
   protected void onDraw (Canvas c) {
-    final int paddingLeft = getPaddingLeft() + getAddPaddingHorizontal();
+    final int paddingLeft = getTimelineLeft();
     final int paddingTop = getPaddingTop() + getAddPaddingVertical();
     final int timelineWidth = getTimelineWidth();
     final int timelineHeight = getTimelineHeight();
