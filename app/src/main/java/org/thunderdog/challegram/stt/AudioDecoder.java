@@ -43,7 +43,7 @@ public final class AudioDecoder {
    *
    * @param maxSeconds longer audio throws {@link TooLongException} instead of filling the memory; 0 for no limit
    */
-  public static float[] decode (String path, int maxSeconds, @Nullable CancellationSignal cancel) throws IOException {
+  static FloatArray decode (String path, int maxSeconds, @Nullable CancellationSignal cancel) throws IOException {
     final long maxSamples = maxSeconds > 0 ? (long) maxSeconds * SAMPLE_RATE : Long.MAX_VALUE;
     final FloatArray result = new FloatArray(0);
     final StreamResampler[] resampler = new StreamResampler[1];
@@ -64,11 +64,11 @@ public final class AudioDecoder {
         }
       }
     });
-    if (resampler[0] == null) {
-      return new float[0];
+    if (resampler[0] != null) {
+      resampler[0].finish();
     }
-    resampler[0].finish();
-    return result.toArray();
+    // Pass the valid length separately instead of copying a whole voice note to trim capacity.
+    return result;
   }
 
   /**
@@ -404,10 +404,6 @@ public final class AudioDecoder {
 
     float[] data () {
       return data;
-    }
-
-    float[] toArray () {
-      return size == data.length ? data : java.util.Arrays.copyOf(data, size);
     }
   }
 }

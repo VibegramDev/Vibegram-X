@@ -58,9 +58,9 @@ extern "C" JNIEXPORT void JNICALL JNI(free)(JNIEnv *, jclass, jlong m) {
   tinyasr_free((tinyasr_models *) (intptr_t) m);
 }
 
-extern "C" JNIEXPORT jlong JNICALL JNI(fileNew)(JNIEnv *env, jclass, jlong m, jfloatArray samples, jstring languages) {
+extern "C" JNIEXPORT jlong JNICALL JNI(openFile)(JNIEnv *env, jclass, jlong m, jfloatArray samples, jint n, jstring languages) {
   if (!m || !samples) { fail(env, "TinyASR released or missing audio"); return 0; }
-  jsize n = env->GetArrayLength(samples);
+  if (n <= 0 || n > env->GetArrayLength(samples)) { fail(env, "Invalid PCM length"); return 0; }
   jfloat *x = env->GetFloatArrayElements(samples, nullptr);
   if (!x) return 0;
   // tinyasr copies the PCM and performs VAD; Java's array is not retained or critically pinned.

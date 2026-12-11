@@ -17,6 +17,20 @@ source_archive () {
 }
 source_archive tinyasr "$PIN" "$SHA"
 SOURCE="$WORK/tinyasr-$PIN"
+# Reserve the final frame before copying PCM. Otherwise resize can double a 20-minute buffer.
+python3 - "$SOURCE/src/file.rs" <<'PY'
+from pathlib import Path
+import sys
+path = Path(sys.argv[1])
+text = path.read_text()
+old = 'let mut a = audio.to_vec();'
+new = '''let mut a = Vec::with_capacity(audio.len().div_ceil(FR as usize) * FR as usize);
+        a.extend_from_slice(audio);'''
+if text.count(old) == 1:
+    path.write_text(text.replace(old, new))
+elif text.count(new) != 1:
+    sys.exit('TinyASR: unexpected PCM allocation')
+PY
 export PATH="$HOME/.cargo/bin:$PATH"
 export CARGO_TARGET_DIR="$WORK/target"
 export RUSTFLAGS="--remap-path-prefix=$WORK=/tinyasr --remap-path-prefix=$HOME=~ -C relocation-model=pic"

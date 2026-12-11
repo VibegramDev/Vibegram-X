@@ -30,13 +30,14 @@ final class TinyAsrEngine extends SttEngine {
   }
 
   @Override
-  public String transcribe (float[] samples, @Nullable Listener listener) throws IOException {
+  String transcribe (float[] samples, int count, @Nullable Listener listener) throws IOException {
     words.clear();
     if (models == 0) {
       throw new IOException("TinyASR released");
     }
     checkCancelled();
-    if (samples.length == 0) {
+    if (count < 0 || count > samples.length) throw new IOException("Invalid PCM length");
+    if (count == 0) {
       if (listener != null) {
         listener.onProgress(1f);
       }
@@ -45,9 +46,9 @@ final class TinyAsrEngine extends SttEngine {
     String languages = TinyAsrLanguages.resolve(
       org.thunderdog.challegram.unsorted.Settings.instance().getSttTinyLanguage());
     try {
-      String result = primary(samples, languages, listener);
+      String result = primary(samples, count, languages, listener);
       checkCancelled();
-      if (result.isEmpty()) result = recover(samples, languages);
+      if (result.isEmpty()) result = recover(samples, count, languages);
       checkCancelled();
       if (listener != null) listener.onProgress(1f);
       checkCancelled();
@@ -61,12 +62,12 @@ final class TinyAsrEngine extends SttEngine {
     }
   }
 
-  private String primary (float[] samples, String languages, @Nullable Listener listener) throws IOException, JSONException {
-    long file = TinyAsrNative.fileNew(models, samples, languages);
+  private String primary (float[] samples, int count, String languages, @Nullable Listener listener) throws IOException, JSONException {
+    long file = TinyAsrNative.openFile(models, samples, count, languages);
     if (file == 0) {
       throw new IOException("TinyASR failed to create file");
     }
-    final long durationMs = samples.length * 1000L / AudioDecoder.SAMPLE_RATE;
+    final long durationMs = count * 1000L / AudioDecoder.SAMPLE_RATE;
     StringBuilder text = new StringBuilder();
     try {
       while (true) {
@@ -176,19 +177,19 @@ final class TinyAsrEngine extends SttEngine {
     return pass.text.toString();
   }
 
-  private String recover (float[] pcm, String language) throws IOException, JSONException {
-    // Only the empty-file path is bounded. Ignore digital silence after a short recording.
-    int n = pcm.length;
-    while (n > 0 && Math.abs(pcm[n-1]) < 1f / 32768) {
+  private String recover (float[] pcm, int count, String language) throws IOException, JSONException {
+    // Only the empty-file path is bounded. Trim silence and the one-bit quantization floor of signed 16-bit audio.
+    int n = count;
+    while (n > 0 && Math.abs(pcm[n-1]) <= 1f / 32768) {
       if ((n & 16383) == 0) checkCancelled();
       n--;
     }
     if (n == 0 || n > 12 * 16000) return "";
-    n = Math.min(pcm.length, n + 8000);
+    n = Math.min(count, n + 8000);
     Pass live = stream(ShortReply.level(pcm, 0, n), 0, 0, 0, language);
     if (live.text.length() != 0) return use(live);
     if (live.eou < 0) return "";
-    int end = Math.min(pcm.length, live.eou + 4800);
+    int end = Math.min(count, live.eou + 4800);
     int start = Math.max(0, end - 44800);
     if (language.equals("ru")) {
       String reply = "";

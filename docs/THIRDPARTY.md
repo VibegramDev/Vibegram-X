@@ -102,7 +102,8 @@ are GPL-2.0-or-later and are used under GPL-3.0; Telegram Desktop is GPL-3.0-or-
 
 [tinyasr](https://github.com/dkaraush/tinyasr), GPL-3.0-or-later, commit
 `5144cc9dc6251fc6f451d59f3431e1664ab07fc3`: the TinyASR submodule pinned by official Telegram Android
-`7606ec2c479e52973bb7f6bee76ce30dfa925370`. Unmodified Rust static library linked into `libvgtinyasr.so`.
+`7606ec2c479e52973bb7f6bee76ce30dfa925370`. Rust static library linked into `libvgtinyasr.so`.
+The build reserves space for the final padded PCM frame up front in `src/file.rs` (no change to audio or decoding).
 Our JNI source: `app/jni/vgtinyasr/`; reproducible pinned source/archive check: `scripts/stt/build_vgtinyasr.sh`.
 The en-ru-uk int4 Zipformer2 weights and Silero VAD are downloaded separately from the same commit, with SHA-256
 checks in `SttModel`. Model training attribution: YODAS v3 (ESPnet, CC BY 3.0); Silero VAD (MIT).
@@ -112,6 +113,6 @@ The vendored project's LICENSE is preserved in `app/jni/vgtinyasr/LICENSE.tinyas
 
 [GOY Core](https://github.com/FreeYaS/goy-core) `60f7a0f`, GPL-3.0: adapted AGC, endpoint window,
 reply allowlist and shifted TinyASR retries. [Vosk Small Streaming RU](https://huggingface.co/alphacep/vosk-model-small-streaming-ru)
-`e18123ee13f694036a1eea82eb43f9895387cb59` (Alpha Cephei, Apache-2.0): optional downloadable
-INT8 transducer with tokens and vocabulary. The Kotlin online classes are from sherpa-onnx v2.0.1
+`e18123ee13f694036a1eea82eb43f9895387cb59` (Alpha Cephei, Apache-2.0): downloadable
+INT8 transducer with tokens and vocabulary, installed together with TinyASR. The Kotlin online classes are from sherpa-onnx v2.0.1
 without the example model list. Apache-2.0 notices are preserved in the wrappers.

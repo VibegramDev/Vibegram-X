@@ -233,6 +233,8 @@ public final class SttManager {
   private long engineUseCount;
   /** The model is unloaded after this much idle time. */
   private static final long ENGINE_IDLE_UNLOAD_MS = 60_000;
+  public static final String UPGRADE_SHOWN = "vg_stt_upgrade_shown";
+  private static final String BUNDLE_PAUSED = "vg_stt_bundle_paused";
   private @Nullable String engineModelId;
   private final Object transcriptionLock = new Object();
   // Guarded by transcriptionLock. Includes the model identity via the Transcription object.
@@ -244,10 +246,8 @@ public final class SttManager {
     migrateSettings(context);
     String selectedId = Settings.instance().getSttModelId();
     selectedModel = SttModel.find(selectedId);
-    if (selectedId != null && selectedModel == null) {
-      Settings.instance().setSttModelId(null);
-    }
-    downloadExecutor.submit(this::deleteRemovedModels);
+    // Keep an obsolete selection as a migration marker, not as a usable engine.
+    downloadExecutor.submit(() -> deleteRemovedModels(selectedId));
     if (selectedModel != null) UI.post(this::ensureSelectedBundle);
     context.registerComponentCallbacks(new ComponentCallbacks2() {
       @Override
@@ -270,11 +270,15 @@ public final class SttManager {
   /** The selected model and the measured speeds used to live in their own SharedPreferences. */
   private static void migrateSettings (Context context) {
     Settings settings = Settings.instance();
-    if (!settings.needSttMigration()) {
-      return;
-    }
     try {
       SharedPreferences old = context.getSharedPreferences("vg_stt", Context.MODE_PRIVATE);
+      if (old.contains("bundle_paused")) {
+        settings.putBoolean(BUNDLE_PAUSED, old.getBoolean("bundle_paused", false));
+        old.edit().remove("bundle_paused").apply();
+      }
+      if (!settings.needSttMigration()) {
+        return;
+      }
       Map<String, ?> all = old.getAll();
       if (!all.isEmpty()) {
         for (Map.Entry<String, ?> entry : all.entrySet()) {
@@ -295,13 +299,13 @@ public final class SttManager {
   }
 
   /** Frees the space taken by models that are no longer in the catalog. */
-  private void deleteRemovedModels () {
+  private void deleteRemovedModels (@Nullable String preservedId) {
     File[] dirs = getModelsDir().listFiles();
     if (dirs == null) {
       return;
     }
     for (File dir : dirs) {
-      if (dir.isDirectory() && !dir.getName().equals("transcripts") && SttModel.find(dir.getName()) == null) {
+      if (dir.isDirectory() && !dir.getName().equals(preservedId) && !dir.getName().equals("transcripts") && SttModel.find(dir.getName()) == null) {
         Log.i("STT: deleting removed model %s", dir.getName());
         deleteRecursive(dir);
       }
@@ -328,7 +332,7 @@ public final class SttManager {
   private void ensureSelectedBundle () {
     SttModel model = getSelectedModel();
     if (model != null && !isDownloaded(model) && canRecognize(model) && !isDownloading(model) &&
-        !context.getSharedPreferences("vg_stt", Context.MODE_PRIVATE).getBoolean("bundle_paused", false)) {
+        !Settings.instance().getBoolean(BUNDLE_PAUSED, false)) {
       download(model);
     }
   }
@@ -416,8 +420,10 @@ public final class SttManager {
 
   public void setSelectedModel (@Nullable SttModel model) {
     SttModel old = getSelectedModel();
+    boolean replacingLegacy = old == null && model != null && Settings.instance().getSttModelId() != null;
     selectedModel = model;
     Settings.instance().setSttModelId(model != null ? model.id : null);
+    if (replacingLegacy) downloadExecutor.submit(() -> deleteRemovedModels(null));
     if (old != null) {
       notifyModel(old);
     }
@@ -525,7 +531,7 @@ public final class SttManager {
       return;
     }
     downloadProgress.put(model.id, 0f);
-    context.getSharedPreferences("vg_stt", Context.MODE_PRIVATE).edit().remove("bundle_paused").apply();
+    Settings.instance().putBoolean(BUNDLE_PAUSED, false);
     final DownloadTask task = new DownloadTask(model);
     downloadExecutor.execute(() -> {
       boolean ok = false;
@@ -565,11 +571,12 @@ public final class SttManager {
     if (success && wasActive && !task.cancelled && isDownloaded(model) && getSelectedModel() == null) {
       setSelectedModel(model);
     }
-    if (success && wasActive && model == getSelectedModel()) {
-      transcriptionResults.clear();
-      notifyTranscription(null);
-    }
+    // Completing a bundle for the same selection must not discard open transcripts.
     if (!success && wasActive && !task.cancelled) {
+      Settings settings = Settings.instance();
+      if (getSelectedModel() == null && settings.getSttModelId() != null) {
+        settings.putBoolean(UPGRADE_SHOWN, false);
+      }
       if (missingSpace > 0) {
         UI.showToast(Lang.getString(R.string.vg_SttNoSpace, Strings.buildSize(missingSpace)), android.widget.Toast.LENGTH_LONG);
       } else {
@@ -594,7 +601,7 @@ public final class SttManager {
       // Not Future.cancel(): a task cancelled before it starts would never report back, and the model
       // would stay "stopping" forever. The task checks the flag between buffers and finishes on its own.
       if (model == getSelectedModel()) {
-        context.getSharedPreferences("vg_stt", Context.MODE_PRIVATE).edit().putBoolean("bundle_paused", true).apply();
+        Settings.instance().putBoolean(BUNDLE_PAUSED, true);
       }
       task.cancelled = true;
       stoppingDownloads.put(model.id, task);
@@ -968,7 +975,7 @@ public final class SttManager {
     notifyTranscription(key);
     try {
       long startTime = SystemClock.uptimeMillis();
-      float[] samples = AudioDecoder.decode(path, maxSeconds, () -> t.generation != generation);
+      AudioDecoder.FloatArray samples = AudioDecoder.decode(path, maxSeconds, () -> t.generation != generation);
       long decodeTime = SystemClock.uptimeMillis();
       if (t.generation != generation) {
         throw new IOException("Cancelled");
@@ -987,10 +994,10 @@ public final class SttManager {
       // until the first chunk is done, estimate the progress from the speed of previous messages
       float knownSpeed = Settings.instance().getSttSpeed(model.id);
       if (knownSpeed <= 0) {
-        knownSpeed = defaultSpeed(model);
+        knownSpeed = 150f; // Initial ms per second of audio until the first measurement.
       }
-      t.estimatedTotalMs = (long) (knownSpeed * samples.length / (float) AudioDecoder.SAMPLE_RATE);
-      String text = engine.transcribe(samples, new SttEngine.Listener() {
+      t.estimatedTotalMs = (long) (knownSpeed * samples.size() / (float) AudioDecoder.SAMPLE_RATE);
+      String text = engine.transcribe(samples.data(), samples.size(), new SttEngine.Listener() {
         @Override
         public void onProgress (float progress) {
           if (t.generation != generation) {
@@ -1013,7 +1020,7 @@ public final class SttManager {
         }
       }).replaceAll("\\s+", " ").trim();
       long end = SystemClock.uptimeMillis();
-      float audioSeconds = samples.length / (float) AudioDecoder.SAMPLE_RATE;
+      float audioSeconds = samples.size() / (float) AudioDecoder.SAMPLE_RATE;
       long recognitionMs = end - t.runStartTime;
       Log.i(Log.TAG_VOICE, "STT: %s: %.1fs audio, decode %dms, load %dms, recognition %dms", model.id, audioSeconds, decodeTime - startTime, t.runStartTime - decodeTime, recognitionMs);
       if (audioSeconds >= 3f) {
@@ -1160,14 +1167,6 @@ public final class SttManager {
         engineModelId = null;
       }
     }
-  }
-
-  /**
-   * Milliseconds of recognition per second of audio on a mid-range phone, used for the progress estimate
-   * until this device has transcribed a message with the model (then the measured speed is used).
-   */
-  private static float defaultSpeed (SttModel model) {
-    return 150f;
   }
 
   /** Stops a running or queued transcription. UI thread. */

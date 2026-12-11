@@ -3,6 +3,7 @@
   <string name="vg_SttTitle">Расшифровка и диктовка</string>
   <string name="vg_SttDescription">Голосовые, кружки и диктовка распознаются на устройстве. TinyASR и Vosk скачиваются одним пакетом.</string>
   <string name="vg_SttDownloadingProgress">загрузка %1$s</string>
+  <string name="vg_SttUpgrade">Для расшифровки и диктовки теперь нужен TinyASR. Прежняя модель будет удалена после загрузки.</string>
   <string name="vg_SttDownload">Скачать · %1$s</string>
   <string name="vg_SttCancelDownload">Отменить загрузку</string>
   <string name="vg_SttDelete">Удалить модель · %1$s</string>

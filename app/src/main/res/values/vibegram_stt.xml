@@ -16,6 +16,7 @@
   <string name="vg_SttTitle">Transcription &amp; dictation</string>
   <string name="vg_SttDescription">Voice messages, video messages and dictation are transcribed on this device. TinyASR and Vosk download together.</string>
   <string name="vg_SttDownloadingProgress">downloading %1$s</string>
+  <string name="vg_SttUpgrade">Transcription and dictation now require TinyASR. The previous model will be removed after the download.</string>
   <string name="vg_SttDownload">Download · %1$s</string>
   <string name="vg_SttCancelDownload">Cancel download</string>
   <string name="vg_SttDelete">Delete model · %1$s</string>

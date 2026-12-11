@@ -15,7 +15,7 @@ The library versions are reported by `VersionInfo` (`getVersionStr2`, `getGitSha
 (`sherpa-onnx/kotlin-api/` of tag v2.0.1). Update the libraries and the Kotlin files together.
 
 `libvgtinyasr.so` (arm64-v8a and x86_64): TinyASR at `5144cc9dc6251fc6f451d59f3431e1664ab07fc3`,
-GPL-3.0-or-later. Built from unmodified pinned source by `scripts/stt/build_vgtinyasr.sh` and our JNI wrapper
+GPL-3.0-or-later. Built from pinned source with a frame-aligned PCM reservation by `scripts/stt/build_vgtinyasr.sh` and our JNI wrapper
 in `app/jni/vgtinyasr/`. Rust std, zlib (Android system), libc++ static; 16 KiB ELF load alignment.
 Weights are not bundled. The x86_64 library permits native emulator checks.
 

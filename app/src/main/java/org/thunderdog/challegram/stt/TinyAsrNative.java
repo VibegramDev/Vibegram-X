@@ -24,7 +24,7 @@ public final class TinyAsrNative {
   public static native byte[] sessionFinish (long session) throws IOException;
   public static native void sessionFree (long session);
   /** Copies 16 kHz mono PCM; selected languages, library default beam (4). */
-  public static native long fileNew (long models, float[] samples, String languages) throws IOException;
+  public static native long openFile (long models, float[] samples, int count, String languages) throws IOException;
   /** UTF-8 JSON words with punctuation and times; null at EOF. */
   public static native @Nullable byte[] fileNext (long file);
   public static native float fileProgress (long file);

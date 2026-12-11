@@ -57,6 +57,9 @@ public class TinyAsrTest {
    e.cancel();try { e.transcribe(new float[16000],null);throw new AssertionError("cancel ignored"); }catch(IOException expected){}
    e.resetCancel();check(e.transcribe(new float[16000],null).isEmpty(),"reset cancel");
    float[] x=pcm(new File(dir,"tinyasr-ru.f32").toPath());
+   float[] spare=new float[16000+x.length];System.arraycopy(x,0,spare,16000,x.length);
+   check(e.transcribe(spare,16000,null).isEmpty(),"recognition read past PCM size");
+   try {e.transcribe(x,x.length+1,null);throw new AssertionError("invalid length");}catch(IOException ok){}
    e.cancel();e.resetCancel();
    try {e.transcribe(x,new SttEngine.Listener(){public void onProgress(float p){}public void onPartialText(String s){e.cancel();}});throw new AssertionError("mid-run cancel ignored");}catch(IOException expected){}
    check(e.takeSubtitles()==null,"cancel leaked subtitles");

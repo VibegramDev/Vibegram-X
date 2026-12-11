@@ -30,7 +30,11 @@ public abstract class SttEngine {
     return subtitles;
   }
 
-  public abstract String transcribe (float[] samples, @Nullable Listener listener) throws IOException;
+  public final String transcribe (float[] samples, @Nullable Listener listener) throws IOException {
+    return transcribe(samples, samples.length, listener);
+  }
+
+  abstract String transcribe (float[] samples, int count, @Nullable Listener listener) throws IOException;
 
   final void checkCancelled () throws IOException {
     if (cancelled) throw new IOException("Cancelled");

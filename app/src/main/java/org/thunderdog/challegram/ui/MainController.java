@@ -96,6 +96,8 @@ import org.thunderdog.challegram.navigation.ViewController;
 import org.thunderdog.challegram.navigation.ViewPagerController;
 import org.thunderdog.challegram.navigation.ViewPagerHeaderViewCompact;
 import org.thunderdog.challegram.navigation.ViewPagerTopView;
+import org.thunderdog.challegram.stt.SttManager;
+import org.thunderdog.challegram.stt.SttModel;
 import org.thunderdog.challegram.support.RippleSupport;
 import org.thunderdog.challegram.support.ViewSupport;
 import org.thunderdog.challegram.sync.SyncAdapter;
@@ -2078,6 +2080,29 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
 
   private CancellationSignal suggestionsSignal;
 
+  private boolean showTranscriptionUpgrade () {
+    Settings settings = Settings.instance();
+    if (context.isPasscodeShowing() || !SttManager.isSupported()) return false;
+    if (!settings.needSttMigration() && settings.getSttModelId() == null) return false;
+    SttManager manager = SttManager.instance(); // Imports the selection from older installs.
+    if (manager.getSelectedModel() != null || settings.getSttModelId() == null) return false;
+    SttModel model = SttModel.ALL[0];
+    if (manager.isDownloaded(model)) {
+      manager.setSelectedModel(model);
+      return false;
+    }
+    if (manager.isDownloading(model) || settings.getBoolean(SttManager.UPGRADE_SHOWN, false)) return false;
+    PopupLayout popup = showOptions(Lang.getString(R.string.vg_SttUpgrade),
+      new int[] {R.id.btn_vgSttDownload, R.id.btn_cancel},
+      new String[] {Lang.getString(R.string.vg_SttDownload, model.sizeText()), Lang.getString(R.string.NotNow)},
+      (v, action) -> {
+        if (action == R.id.btn_vgSttDownload) manager.download(model);
+        return true;
+      });
+    if (popup != null) settings.putBoolean(SttManager.UPGRADE_SHOWN, true);
+    return popup != null;
+  }
+
   @Override
   protected void onFocusStateChanged () {
     super.onFocusStateChanged();
@@ -2086,7 +2111,7 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
       suggestionsSignal.cancel();
       suggestionsSignal = null;
     }
-    if (isFocused()) {
+    if (isFocused() && !showTranscriptionUpgrade()) {
       CancellationSignal signal = new CancellationSignal();
       suggestionsSignal = signal;
       tdlib.awaitConnection(() -> {
