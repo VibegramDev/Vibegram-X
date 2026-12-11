@@ -8,7 +8,7 @@ root = Path(__file__).resolve().parents[1]
 src = (root / 'app/src/main/java/org/thunderdog/challegram/stt/SttManager.java').read_text()
 executor = next(line for line in src.splitlines() if 'private final ExecutorService downloadExecutor =' in line)
 start = src.index('  private static class NoSpaceException')
-end = src.index('  private static String sha256', start)
+end = src.index('  static String sha256', start)
 code = r'''
 import java.io.*;
 import java.net.*;

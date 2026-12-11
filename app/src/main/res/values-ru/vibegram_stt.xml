@@ -1,10 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
   <string name="vg_SttTitle">Расшифровка и диктовка</string>
-  <string name="vg_SttDescription">Эти модели расшифровывают голосовые и кружки, а также распознают речь в режиме диктовки на кнопке записи. Всё работает на устройстве, ничего никуда не отправляется. Звёзды показывают качество распознавания моделей.</string>
-  <string name="vg_SttLangWhisper">99 языков</string>
-  <string name="vg_SttLangGigaAm">Только русский</string>
-  <string name="vg_SttLangParakeet">25 языков</string>
+  <string name="vg_SttDescription">Голосовые, кружки и диктовка распознаются на устройстве. TinyASR и Vosk скачиваются одним пакетом.</string>
   <string name="vg_SttDownloadingProgress">загрузка %1$s</string>
   <string name="vg_SttDownload">Скачать · %1$s</string>
   <string name="vg_SttCancelDownload">Отменить загрузку</string>
@@ -18,11 +15,15 @@
   <string name="vg_SttFailed">Не удалось расшифровать сообщение</string>
   <string name="vg_SttEmpty">Речь не распознана</string>
   <string name="vg_SttNoSpace">Недостаточно места для модели: освободите ещё %1$s.</string>
-  <string name="vg_SttRussianHeader">Лучший для русского языка</string>
-  <string name="vg_SttMultilingualHeader">Многоязычные</string>
   <string name="vg_SttQueued">В очереди…</string>
   <string name="vg_SttProgress">Распознаю… %1$d%%</string>
   <string name="vg_SttPreparing">Подготовка…</string>
   <string name="vg_SttVideoTooLong">Расшифровать можно только видео до 5 минут</string>
   <string name="vg_SttCopy">Копировать расшифровку</string>
+  <string name="vg_SttLangTinyAsr">RU, EN, UK</string>
+  <string name="vg_SttTinyLanguages">Язык распознавания</string>
+  <string name="vg_SttTinyLangRu">Русский</string>
+  <string name="vg_SttTinyLangEn">Английский</string>
+  <string name="vg_SttTinyLangUk">Украинский</string>
+  <string name="vg_SttResume">Нажмите, чтобы продолжить загрузку</string>
 </resources>

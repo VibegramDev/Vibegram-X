@@ -3093,6 +3093,15 @@ public class Settings {
   private static final String KEY_STT_SPEED_PREFIX = "vg_stt_speed_";
   private static final String KEY_STT_MIGRATED = "vg_stt_migrated";
 
+  /** 1 = Russian (including legacy auto), 2 = English, 3 = Ukrainian. */
+  public int getSttTinyLanguage () {
+    return Math.max(1, Math.min(3, pmc.getInt("vg_stt_tiny_language", 1)));
+  }
+
+  public void setSttTinyLanguage (int mode) {
+    pmc.putInt("vg_stt_tiny_language", Math.max(1, Math.min(3, mode))).apply();
+  }
+
   public @Nullable String getSttModelId () {
     return pmc.getString(KEY_STT_MODEL, null);
   }

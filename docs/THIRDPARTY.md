@@ -48,10 +48,6 @@
 Voice messages are transcribed on the device. The native libraries are prebuilt and committed to
 `app/src/main/jniLibs/arm64-v8a/`; [README](/app/src/main/jniLibs/README.md) lists versions, sources and checksums.
 
-* [whisper.cpp](https://github.com/ggml-org/whisper.cpp) v1.9.5 with [ggml](https://github.com/ggml-org/ggml), licensed under
-  [MIT](https://github.com/ggml-org/whisper.cpp/blob/v1.9.5/LICENSE): statically linked into `libvgwhisper.so`,
-  `libvgwhisper_v82.so` and `libvgwhisper_v86.so`. The JNI bridge is [our code](/app/jni/vgwhisper), built by
-  [scripts/stt/build_vgwhisper.sh](/scripts/stt/build_vgwhisper.sh).
 * [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) v2.0.1, licensed under
   [Apache-2.0](https://github.com/k2-fsa/sherpa-onnx/blob/v2.0.1/LICENSE): `libsherpa-onnx-jni.so` from the official release
   and the Kotlin API ([source code](/app/src/main/kotlin/com/k2fsa/sherpa/onnx)).
@@ -101,3 +97,21 @@ match the Telegram for Android set. The list (source file, commit, licence, scal
 
 Licence compatibility (checked 06.11.2026): Vibegram-X / Telegram X are GPL-3.0; Telegram for Android and Telegram for iOS
 are GPL-2.0-or-later and are used under GPL-3.0; Telegram Desktop is GPL-3.0-or-later. All icons are distributed under GPL-3.0.
+
+## Telegram TinyASR
+
+[tinyasr](https://github.com/dkaraush/tinyasr), GPL-3.0-or-later, commit
+`5144cc9dc6251fc6f451d59f3431e1664ab07fc3`: the TinyASR submodule pinned by official Telegram Android
+`7606ec2c479e52973bb7f6bee76ce30dfa925370`. Unmodified Rust static library linked into `libvgtinyasr.so`.
+Our JNI source: `app/jni/vgtinyasr/`; reproducible pinned source/archive check: `scripts/stt/build_vgtinyasr.sh`.
+The en-ru-uk int4 Zipformer2 weights and Silero VAD are downloaded separately from the same commit, with SHA-256
+checks in `SttModel`. Model training attribution: YODAS v3 (ESPnet, CC BY 3.0); Silero VAD (MIT).
+The vendored project's LICENSE is preserved in `app/jni/vgtinyasr/LICENSE.tinyasr`.
+
+## Short Russian replies
+
+[GOY Core](https://github.com/FreeYaS/goy-core) `60f7a0f`, GPL-3.0: adapted AGC, endpoint window,
+reply allowlist and shifted TinyASR retries. [Vosk Small Streaming RU](https://huggingface.co/alphacep/vosk-model-small-streaming-ru)
+`e18123ee13f694036a1eea82eb43f9895387cb59` (Alpha Cephei, Apache-2.0): optional downloadable
+INT8 transducer with tokens and vocabulary. The Kotlin online classes are from sherpa-onnx v2.0.1
+without the example model list. Apache-2.0 notices are preserved in the wrappers.

@@ -1,6 +1,5 @@
 /*
- * Vibegram X: Settings → Voice transcription. Lists the speech recognition models with their size and quality,
- * downloads, deletes and selects them; the authors of the models and the engines are on their own pages.
+ * Vibegram X: local speech recognition settings.
  */
 package org.thunderdog.challegram.ui;
 
@@ -18,6 +17,8 @@ import org.thunderdog.challegram.component.base.SettingView;
 import org.thunderdog.challegram.core.Lang;
 import org.thunderdog.challegram.stt.SttManager;
 import org.thunderdog.challegram.stt.SttModel;
+import org.thunderdog.challegram.navigation.SettingsWrapBuilder;
+import org.thunderdog.challegram.unsorted.Settings;
 import org.thunderdog.challegram.support.RippleSupport;
 import org.thunderdog.challegram.telegram.Tdlib;
 import org.thunderdog.challegram.theme.ColorId;
@@ -48,13 +49,16 @@ public class SettingsVoiceTranscriptionController extends RecyclerViewController
   }
 
   private SettingsAdapter adapter;
+  private boolean tinyLanguagesShown;
 
   @Override
   protected void onCreateView (Context context, CustomRecyclerView recyclerView) {
     adapter = new SettingsAdapter(this) {
       @Override
       protected void setValuedSetting (ListItem item, SettingView view, boolean isUpdate) {
-        if (item.getId() == R.id.btn_vgSttModel) {
+        if (item.getId() == R.id.btn_vgSttTinyLanguages) {
+          view.setData(Lang.getString(tinyLanguageNames()[Settings.instance().getSttTinyLanguage()-1]));
+        } else if (item.getId() == R.id.btn_vgSttModel) {
           SttModel model = (SttModel) item.getData();
           view.setData(buildSubtitle(model));
           SttManager manager = SttManager.instance();
@@ -65,12 +69,24 @@ public class SettingsVoiceTranscriptionController extends RecyclerViewController
       }
     };
 
+    tinyLanguagesShown = isTinySelected();
+    adapter.setItems(buildItems(), false);
+    recyclerView.setAdapter(adapter);
+    SttManager.instance().addModelListener(this);
+  }
+
+  private ArrayList<ListItem> buildItems () {
     ArrayList<ListItem> items = new ArrayList<>();
     items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.vg_SttDescription));
 
-    // One radio group in two sections: the multilingual models on top, the Russian-only one below.
-    addModels(items, R.string.vg_SttMultilingualHeader, false);
-    addModels(items, R.string.vg_SttRussianHeader, true);
+    SttModel model = SttModel.ALL[0];
+    items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
+    items.add(new ListItem(ListItem.TYPE_VALUED_SETTING_COMPACT_WITH_RADIO, R.id.btn_vgSttModel, 0, model.title, false).setData(model));
+    if (isTinySelected()) {
+      items.add(new ListItem(ListItem.TYPE_SEPARATOR));
+      items.add(new ListItem(ListItem.TYPE_VALUED_SETTING, R.id.btn_vgSttTinyLanguages, 0, R.string.vg_SttTinyLanguages));
+    }
+    items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
 
     // Credits: each list on its own page.
     items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
@@ -79,26 +95,16 @@ public class SettingsVoiceTranscriptionController extends RecyclerViewController
     items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_vgSttEngineCredits, R.drawable.baseline_build_24, R.string.vg_SttCreditsEngines));
     items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
 
-    adapter.setItems(items, false);
-    recyclerView.setAdapter(adapter);
-    SttManager.instance().addModelListener(this);
+    return items;
   }
 
-  private static void addModels (ArrayList<ListItem> items, int headerRes, boolean russianOnly) {
-    items.add(new ListItem(ListItem.TYPE_HEADER, 0, 0, headerRes));
-    items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
-    boolean first = true;
-    for (SttModel model : SttModel.ALL) {
-      if (model.isRussianOnly() != russianOnly) {
-        continue;
-      }
-      if (!first) {
-        items.add(new ListItem(ListItem.TYPE_SEPARATOR));
-      }
-      first = false;
-      items.add(new ListItem(ListItem.TYPE_VALUED_SETTING_COMPACT_WITH_RADIO, R.id.btn_vgSttModel, 0, model.title, false).setData(model));
-    }
-    items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
+  private static boolean isTinySelected () {
+    SttModel model = SttManager.instance().getSelectedModel();
+    return model != null;
+  }
+
+  private static int[] tinyLanguageNames () {
+    return new int[] {R.string.vg_SttTinyLangRu, R.string.vg_SttTinyLangEn, R.string.vg_SttTinyLangUk};
   }
 
   @Override
@@ -114,19 +120,16 @@ public class SettingsVoiceTranscriptionController extends RecyclerViewController
       // Download / delete state is shown by the action button; only the progress needs words.
       return size + " · " + Lang.getString(R.string.vg_SttDownloadingProgress, Math.round(manager.getDownloadProgress(model) * 100f) + "%");
     }
+    if (!manager.isDownloaded(model) && manager.hasPartialDownload(model)) {
+      return Lang.getString(R.string.vg_SttResume);
+    }
     return size + " · " + Lang.getString(model.languagesRes);
   }
 
-  // Model row: quality stars and an action button (download / cancel / delete) at the end
-
-  private static final float STAR_SIZE = 14f, STAR_GAP = 2f;
-  private static final float ACTION_SIZE = 48f, ACTION_MARGIN = 4f, STARS_TO_ACTION = 4f, TEXT_TO_STARS = 12f;
+  // Trailing download / cancel / delete button.
+  private static final float ACTION_SIZE = 48f, ACTION_MARGIN = 4f;
   /** SettingView already keeps this much free space at the end of the text. */
   private static final float SETTING_PADDING_END = 17f;
-
-  private static float starsWidth () {
-    return SttModel.MAX_QUALITY * STAR_SIZE + (SttModel.MAX_QUALITY - 1) * STAR_GAP;
-  }
 
   private void bindModelRow (SettingView view, SttModel model) {
     ModelAction action = view.findViewById(R.id.btn_vgSttAction);
@@ -135,7 +138,7 @@ public class SettingsVoiceTranscriptionController extends RecyclerViewController
       int margin = Screen.dp(ACTION_MARGIN);
       boolean rtl = Lang.rtl();
       view.addView(action, FrameLayoutFix.newParams(Screen.dp(ACTION_SIZE), Screen.dp(ACTION_SIZE), Gravity.CENTER_VERTICAL | (rtl ? Gravity.LEFT : Gravity.RIGHT), rtl ? margin : 0, 0, rtl ? 0 : margin, 0));
-      // The icon and the stars are drawn by the row itself, so a theme change that redraws the row repaints them.
+      // The icon is drawn by the row itself, so a theme change that redraws the row repaints them.
       view.addDrawModifier(action.decoration, false);
     }
     action.setModel(model);
@@ -190,11 +193,11 @@ public class SettingsVoiceTranscriptionController extends RecyclerViewController
     }
   }
 
-  /** Draws the action icon and the stars. The state and the icons are resolved on bind, not while drawing. */
+  /** Draws the action icon. The state and the icons are resolved on bind, not while drawing. */
   private static final class RowDecoration implements DrawModifier {
     private SttModel model;
     private @DrawableRes int iconRes;
-    private Drawable icon, starFilled, starEmpty;
+    private Drawable icon;
 
     void setModel (SttModel model) {
       this.model = model;
@@ -205,22 +208,9 @@ public class SettingsVoiceTranscriptionController extends RecyclerViewController
       }
     }
 
-    private Drawable star (boolean filled) {
-      if (filled) {
-        if (starFilled == null) {
-          starFilled = Drawables.get(R.drawable.baseline_star_20);
-        }
-        return starFilled;
-      }
-      if (starEmpty == null) {
-        starEmpty = Drawables.get(R.drawable.baseline_star_border_24);
-      }
-      return starEmpty;
-    }
-
     @Override
     public int getWidth () {
-      return Screen.dp(ACTION_MARGIN + ACTION_SIZE + STARS_TO_ACTION + starsWidth() + TEXT_TO_STARS - SETTING_PADDING_END);
+      return Screen.dp(ACTION_MARGIN + ACTION_SIZE + 12f - SETTING_PADDING_END);
     }
 
     @Override
@@ -238,27 +228,6 @@ public class SettingsVoiceTranscriptionController extends RecyclerViewController
       }
       Drawables.draw(c, icon, iconCenterX - icon.getMinimumWidth() / 2f, centerY - icon.getMinimumHeight() / 2f, Paints.getPorterDuffPaint(Theme.getColor(ColorId.icon)));
 
-      if (model.quality <= 0) {
-        // not rated: GigaAM is compared only with itself on Russian speech, stars would mislead in other languages
-        return;
-      }
-      float starsStart = Screen.dp(ACTION_MARGIN + ACTION_SIZE + STARS_TO_ACTION + starsWidth());
-      float size = Screen.dp(STAR_SIZE), step = Screen.dp(STAR_SIZE + STAR_GAP);
-      for (int i = 0; i < SttModel.MAX_QUALITY; i++) {
-        boolean filled = i < model.quality;
-        // Stars fill from the start of the reading direction.
-        float x = rtl ? starsStart - size - i * step : width - starsStart + i * step;
-        drawStar(c, star(filled), filled, x, centerY - size / 2f, size);
-      }
-    }
-
-    private static void drawStar (Canvas c, Drawable star, boolean filled, float x, float y, float size) {
-      float scale = size / star.getMinimumWidth();
-      c.save();
-      c.translate(x, y);
-      c.scale(scale, scale);
-      Drawables.draw(c, star, 0, 0, Paints.getPorterDuffPaint(Theme.getColor(filled ? ColorId.iconActive : ColorId.iconLight)));
-      c.restore();
     }
   }
 
@@ -285,6 +254,13 @@ public class SettingsVoiceTranscriptionController extends RecyclerViewController
     if (adapter == null || isDestroyed()) {
       return;
     }
+    boolean tinySelected = isTinySelected();
+    if (tinyLanguagesShown != tinySelected) {
+      tinyLanguagesShown = tinySelected;
+      adapter.setItems(buildItems(), false);
+      return;
+    }
+    adapter.updateValuedSettingById(R.id.btn_vgSttTinyLanguages);
     // The selection may move between models, so refresh every row.
     adapter.updateAllValuedSettingsById(R.id.btn_vgSttModel);
   }
@@ -300,6 +276,25 @@ public class SettingsVoiceTranscriptionController extends RecyclerViewController
 
   @Override
   public void onClick (View v) {
+    if (v.getId() == R.id.btn_vgSttTinyLanguages) {
+      int[] ids = {R.id.btn_vgSttTinyRu, R.id.btn_vgSttTinyEn, R.id.btn_vgSttTinyUk};
+      int[] names = tinyLanguageNames();
+      ListItem[] options = new ListItem[ids.length];
+      int selected = Settings.instance().getSttTinyLanguage();
+      for (int i = 0; i < ids.length; i++) {
+        options[i] = new ListItem(ListItem.TYPE_RADIO_OPTION, ids[i], 0, names[i], R.id.btn_vgSttTinyLanguages, i + 1 == selected);
+      }
+      showSettings(new SettingsWrapBuilder(R.id.btn_vgSttTinyLanguages).setRawItems(options).setIntDelegate((id, result) -> {
+        int choice = result.get(R.id.btn_vgSttTinyLanguages);
+        for (int i = 0; i < ids.length; i++) {
+          if (choice == ids[i]) {
+            SttManager.instance().setTinyAsrLanguage(i + 1);
+            break;
+          }
+        }
+      }));
+      return;
+    }
     if (v.getId() == R.id.btn_vgSttModelCredits || v.getId() == R.id.btn_vgSttEngineCredits) {
       SettingsVoiceTranscriptionCreditsController c = new SettingsVoiceTranscriptionCreditsController(context, tdlib);
       c.setArguments(v.getId() == R.id.btn_vgSttModelCredits);
@@ -324,12 +319,7 @@ public class SettingsVoiceTranscriptionController extends RecyclerViewController
         manager.setSelectedModel(model);
       }
     } else {
-      showOptions(model.title, new int[] {R.id.btn_vgSttDownload}, new String[] {Lang.getString(R.string.vg_SttDownload, model.sizeText())}, null, new int[] {R.drawable.baseline_file_download_24}, (itemView, id) -> {
-        if (id == R.id.btn_vgSttDownload) {
-          manager.download(model);
-        }
-        return true;
-      });
+      manager.download(model);
     }
   }
 }

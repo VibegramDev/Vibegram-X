@@ -92,5 +92,3 @@
 -dontwarn com.google.firebase.analytics.connector.AnalyticsConnector
 # Vibegram X: voice transcription (JNI reads/writes sherpa-onnx config fields by name)
 -keep class com.k2fsa.sherpa.onnx.** { *; }
-# WhisperNative needs no rules here: its native methods are kept by "Keep native methods" above, and
-# ProgressListener (called back from JNI by method name) is annotated with @Keep.
