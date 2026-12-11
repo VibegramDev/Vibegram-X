@@ -662,7 +662,7 @@ public class WebAppController extends ViewController<WebAppController.Args> impl
   private void updatePositions (int width, int height) {
     final int headerHeight = HeaderView.getSize(false);
     final boolean isLandscape = width > height;
-    bottomPadding = isPageUnderNavigationBar() ? 0 : insets.bottom;
+    bottomPadding = getPageBottomPadding();
     final int available = height - bottomPadding;
     expandedTop = insets.top + headerHeight - Screen.dp(HANDLE_AREA);
     compactTop = Math.max(expandedTop, isLandscape ? available / 3.5f : available / 5f * 2f);
@@ -696,9 +696,13 @@ public class WebAppController extends ViewController<WebAppController.Args> impl
     return isFullscreen ? 0 : insets.top + HeaderView.getSize(false);
   }
 
+  private int getPageBottomPadding () {
+    return isPageUnderNavigationBar() ? 0 : insets.bottom;
+  }
+
   /** Visible height of the web content above the buttons for the current sheet position. */
   private int getContentHeight () {
-    int bottom = sheetLayout.getMeasuredHeight() - bottomPadding - buttonsView.getTargetHeight();
+    int bottom = sheetLayout.getMeasuredHeight() - getPageBottomPadding() - buttonsView.getTargetHeight();
     return Math.max(0, bottom - Math.round(sheetTop + Screen.dp(HANDLE_AREA)));
   }
 
@@ -1816,7 +1820,18 @@ public class WebAppController extends ViewController<WebAppController.Args> impl
   }
 
   void minimize () {
-    if (isMinimized || isClosing || popupLayout == null) {
+    minimize(true);
+  }
+
+  private void minimize (boolean animated) {
+    if (isClosing || popupLayout == null) {
+      return;
+    }
+    if (isMinimized) {
+      if (!animated && popupLayout.getVisibility() == View.VISIBLE) {
+        positionAnimator.cancel();
+        onMinimized();
+      }
       return;
     }
     isMinimized = true;
@@ -1826,7 +1841,13 @@ public class WebAppController extends ViewController<WebAppController.Args> impl
     }
     hideSoftwareKeyboard();
     tabPreview = takePreview();
-    animatePosition(POSITION_HIDDEN);
+    if (animated) {
+      animatePosition(POSITION_HIDDEN);
+    } else {
+      positionAnimator.cancel();
+      targetPosition = POSITION_HIDDEN;
+      onMinimized();
+    }
   }
 
   private void onMinimized () {
@@ -1904,8 +1925,13 @@ public class WebAppController extends ViewController<WebAppController.Args> impl
       headerAnimator.setValue(!isFullscreen, false);
       updateHeaderAppearance();
       final int left = sheetLayout.sheetLeft, right = sheetLayout.sheetRight;
-      bitmap = Bitmap.createBitmap(right - left, height, Bitmap.Config.ARGB_8888);
+      // Only shown during the transition. Bound the temporary bitmap on large displays.
+      int w = right - left;
+      if (w <= 0) return null;
+      float scale = Math.min(.5f, 1200f / Math.max(w, height));
+      bitmap = Bitmap.createBitmap(Math.max(1, Math.round(w * scale)), Math.max(1, Math.round(height * scale)), Bitmap.Config.ARGB_8888);
       Canvas canvas = new Canvas(bitmap);
+      canvas.scale((float) bitmap.getWidth() / w, (float) bitmap.getHeight() / height);
       canvas.translate(-left, 0);
       sheetLayout.draw(canvas);
       return new RestorePreview(bitmap, new RectF(left, 0, right, height),
@@ -1936,6 +1962,14 @@ public class WebAppController extends ViewController<WebAppController.Args> impl
       return;
     }
     WebAppTabs.remove(this);
+    // TGX restores a forgotten window at its old depth. Vacate the detail pane first.
+    for (int i = openControllers.size() - 1; i >= 0; i--) {
+      WebAppController other = openControllers.get(i);
+      if (other != this && other.tdlib == tdlib && other.context() == context() &&
+          other.nativeScreen == null && other.sheetLayout != null && other.sheetLayout.isPaneSheet) {
+        other.minimize(false);
+      }
+    }
     isMinimized = false;
     paneScreen = context().navigation() != null ? context().navigation().getCurrentStackItem() : null;
     if (isOrientationLocked) {

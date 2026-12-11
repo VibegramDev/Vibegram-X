@@ -23,6 +23,7 @@ import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -113,6 +114,16 @@ public final class WebAppTabButton extends View implements WebAppTabs.Button {
   static int getShadowInset () {
     return Screen.dp(12f);
   }
+  // Shadow margins overlap adjacent buttons and must not intercept their taps.
+  @Override public boolean onTouchEvent (MotionEvent event) {
+    if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+      int inset = getInset();
+      if (event.getX() < inset || event.getX() >= getWidth() - inset ||
+          event.getY() < inset || event.getY() >= getHeight() - inset) return false;
+    }
+    return super.onTouchEvent(event);
+  }
+
   // Keep the 56dp surface, antialiased edge and 6dp shadow blur inside the View clip.
   @Override public int getInset () { return getShadowInset(); }
   @Override public float getRadius () { return MainNavigationBar.getBarHeight() / 2f; }

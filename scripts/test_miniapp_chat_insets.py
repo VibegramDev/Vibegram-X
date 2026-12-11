@@ -5,7 +5,8 @@ import subprocess,tempfile,os
 root=Path(__file__).resolve().parents[1]
 nav=(root/'app/src/main/java/org/thunderdog/challegram/navigation/NavigationController.java').read_text()
 a=nav.index('  public void applyBottomInset (');b=nav.index('\n  private void setBottomInset',a)
-method=nav[a:b]
+dispatch=nav.index('  public void dispatchSystemInsets (',b)
+method=nav[a:b]+nav[dispatch:nav.index('\n  }',dispatch)+4]
 harness=r'''
 class MiniAppInsetsTest {
  static class View {}
@@ -14,7 +15,10 @@ class MiniAppInsetsTest {
  static class MessagesController extends ViewController<Object> {}
  static class MainController extends ViewController<Object> {int getTabletSectionNavigationInset(){return 80;}}
  static class Layout {MainController getMain(){return new MainController();}}
- static class Views {static void setPaddingBottom(Object o,int i){}}
+ static class Rect {int left,top,right,bottom;Rect(int b){bottom=b;}}
+ static class ViewGroup {static class MarginLayoutParams {}}
+ void setBottomInset(int ime,int normal){bottomInset=ime;bottomInsetWithoutIme=normal;}
+ static class Views {static void setMargins(Object p,int a,int b,int c,int d){}static void setPaddingBottom(Object o,int i){}}
  static class Host {int getSectionNavigationInset(){return 80;}}
  static class WebAppTabs {static int count;static int getStripHeight(int id){return count==0?0:68+(count>1?8:0);}}
  boolean split;int bottomInset,bottomInsetWithoutIme;Layout tabletLayout=new Layout();Host persistentBarHost;
@@ -24,7 +28,8 @@ class MiniAppInsetsTest {
  public static void main(String[] args) {
   int cases=0;
   for(boolean tablet:new boolean[]{false,true})for(int count:new int[]{0,1,3})for(int keyboard:new int[]{24,350})for(boolean force:new boolean[]{false,true}) {
-   MiniAppInsetsTest n=new MiniAppInsetsTest();n.split=tablet;n.bottomInset=keyboard;n.bottomInsetWithoutIme=24;WebAppTabs.count=count;
+   MiniAppInsetsTest n=new MiniAppInsetsTest();n.split=tablet;WebAppTabs.count=count;
+   n.dispatchSystemInsets(new View(),new ViewGroup.MarginLayoutParams(),new Rect(0),new Rect(keyboard),new Rect(24));
    MessagesController chat=new MessagesController();chat.force=force;n.applyBottomInset(chat);
    check(chat.ime==keyboard&&chat.normal==24,"composer circle must not add vertical Mini App inset: tablet="+tablet+", count="+count+", force="+force+", actual="+chat.ime+"/"+chat.normal);
    MainController main=new MainController();n.applyBottomInset(main);

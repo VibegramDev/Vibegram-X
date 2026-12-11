@@ -140,6 +140,7 @@ public final class WebAppTabsView extends FrameLayoutFix implements
   private final BoolAnimator visibleAnimator;
   private final int[] dockLocation = new int[2], parentLocation = new int[2];
   private int count = -1, slots = -1;
+  private boolean aboveDock;
   private boolean isOnScreen, isContentCovered;
   private float dockAlpha = 1f;
 
@@ -157,6 +158,7 @@ public final class WebAppTabsView extends FrameLayoutFix implements
 
   @Override protected void onAttachedToWindow () {
     super.onAttachedToWindow();
+    slots = -1; // The registry can change while detached, even at the same count.
     WebAppTabs.addListener(this);
     ThemeManager.instance().addThemeListener(this);
     Lang.addLanguageListener(this);
@@ -182,14 +184,18 @@ public final class WebAppTabsView extends FrameLayoutFix implements
   }
   @Override public void onLanguagePackEvent (int event, int arg1) {
     if (event != Lang.EVENT_DATE_FORMAT_CHANGED) {
+      slots = -1;
       for (int i = 0; i < getChildCount(); i++) ((WebAppTabButton) getChildAt(i)).refreshContentDescription();
     }
   }
 
   private void updateButtons (boolean animated) {
+    int newCount = WebAppTabs.count(owner.tdlib().id());
+    int newSlots = newCount > 0 ? owner.getMiniAppsDockSlots() : 0;
+    aboveDock = newCount > 0 && newSlots == 0;
+    if (aboveDock) newSlots = 1;
+    if (!animated && count == newCount && slots == newSlots) return;
     List<WebAppTab> tabs = WebAppTabs.list(owner.tdlib().id());
-    int newSlots = owner.getMiniAppsDockSlots();
-    if (!animated && count == tabs.size() && slots == newSlots) return;
     java.util.ArrayList<WebAppTab> previousTabs = new java.util.ArrayList<>(getChildCount());
     for (int i = 0; i < getChildCount(); i++) previousTabs.add(((WebAppTabButton) getChildAt(i)).getTab());
     int previousCount = count;
@@ -248,9 +254,13 @@ public final class WebAppTabsView extends FrameLayoutFix implements
     dock.getLocationInWindow(dockLocation);
     parent.getLocationInWindow(parentLocation);
     float dockLeft = dockLocation[0] - parentLocation[0];
-    float left = dockLeft - MainNavigationBar.getDockButtonGap() - (getLayoutParams().width - getInset() * 2);
+    int gap = MainNavigationBar.getDockButtonGap();
+    // Narrow windows keep one reachable button above the dock, without shifting the bar.
+    float left = aboveDock ? Math.max(MainNavigationBar.getBarMargin(), dockLeft) : dockLeft - gap - (getLayoutParams().width - getInset() * 2);
+    float centerY = dockLocation[1] - parentLocation[1] + dock.getHeight() / 2f;
+    if (aboveDock) centerY -= dock.getHeight() + gap;
     setTranslationX(left - getInset() - getLeft());
-    setTranslationY(dockLocation[1] - parentLocation[1] + dock.getHeight() / 2f - (getTop() + getHeight() / 2f));
+    setTranslationY(centerY - (getTop() + getHeight() / 2f));
     float alpha = 1f;
     for (View v = dock; v != null && v != parent; ) {
       alpha *= v.getAlpha();

@@ -7,7 +7,7 @@ source=(root/'app/src/main/java/org/thunderdog/challegram/webapp/WebAppControlle
 start=source.index('  public void restoreFromTab () {')
 overload=source.index('  public void restoreFromTab (boolean animated) {',start)
 end=source.index('\n  @Override',overload)
-method=source[start:end].replace('  @Override\n','')
+method=source[start:end].replace('  @Override\n','').replace('WebAppController', 'RestoreContextTest')
 harness=r'''
 import java.util.*;
 class RestoreContextTest {
@@ -19,12 +19,15 @@ class RestoreContextTest {
  static class Args {boolean needsContext;long botUserId=7;}
  static class ChatId {static long fromUserId(long x){return x;}}
  static class WebAppTabs {static int removes;static void remove(Object o){removes++;}}
- static class Sheet {List<Runnable> posted=new ArrayList<>();void postDelayed(Runnable r,long d){posted.add(r);}void flush(){for(Runnable r:new ArrayList<>(posted))r.run();posted.clear();}}
+ static class Sheet {boolean isPaneSheet;List<Runnable> posted=new ArrayList<>();void postDelayed(Runnable r,long d){posted.add(r);}void flush(){for(Runnable r:new ArrayList<>(posted))r.run();posted.clear();}}
  static class Popup {boolean shown;void setVisibility(int v){shown=v==View.VISIBLE;}}
  static class Bridge {boolean visible;void onVisibilityChanged(boolean v){visible=v;}}
  static class WebView {void onResume(){}}
  static class Tdlib {Context ctx;Tdlib(Context c){ctx=c;}Tdlib ui(){return this;}void openPrivateChat(Object c,long id,Object o){ctx.nav.current=new MessagesController(id);}}
  static class Animator {boolean animating;void cancel(){animating=false;}void setValue(boolean b,boolean animated){animating=animated;}}
+ static final List<RestoreContextTest> openControllers=new ArrayList<>();
+ Object nativeScreen;
+ void minimize(boolean animated){ if(!isClosing && !isMinimized){isMinimized=true;popupLayout.shown=false;} }
  static final long CONTEXT_OPEN_DELAY=220;
  static final int POSITION_FULLSCREEN=2;
  boolean isMinimized=true,isClosing,isOrientationLocked,isFullscreen;
@@ -56,6 +59,11 @@ class RestoreContextTest {
    c=new RestoreContextTest();c.isMinimized=false;c.restoreFromTab(animated);check(!c.popupLayout.shown,"non-minimized sheet reopened");count+=2;
   }
   RestoreContextTest c=new RestoreContextTest();c.restoreFromTab();check(c.positionAnimator.animating,"Direct dock button lost ordinary entrance");count++;
+  RestoreContextTest a=new RestoreContextTest(), b=new RestoreContextTest(), unrelated=new RestoreContextTest();
+  b.ctx=a.ctx;b.tdlib=a.tdlib;b.isMinimized=false;b.sheetLayout.isPaneSheet=true;b.popupLayout.shown=true;
+  unrelated.isMinimized=false;unrelated.sheetLayout.isPaneSheet=true;
+  openControllers.addAll(Arrays.asList(a,b,unrelated));a.restoreFromTab(false);
+  check(b.isMinimized && !b.popupLayout.shown && a.popupLayout.shown && !unrelated.isMinimized,"wrong pane after switch");count++;
   System.out.println("PASS "+count+" production Mini App caller-context and animation-handoff cases");
  }
 }

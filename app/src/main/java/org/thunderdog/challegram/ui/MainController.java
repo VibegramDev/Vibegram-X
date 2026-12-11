@@ -367,12 +367,8 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
       MainNavigationBar.getBarHeight(), MainNavigationBar.getDockButtonGap());
   }
 
-  private boolean hasRoomForMiniAppsButton () {
-    return getMiniAppsDockSlots() > 0;
-  }
-
   private void updateMiniAppsDockShift (boolean animated) {
-    boolean visible = WebAppTabs.count(tdlib.id()) > 0 && hasRoomForMiniAppsButton();
+    boolean visible = getMiniAppsDockSlots() > 0;
     boolean inline = isDockChipsInline();
     miniAppsDockShift.setValue(visible,
       animated && !inline && navigationBar != null && navigationBar.isShown());
@@ -397,7 +393,7 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
 
   @Override
   public @Nullable View getMiniAppsDock () {
-    return hasRoomForMiniAppsButton() ? navigationBar : null;
+    return navigationBar;
   }
 
   @Override
