@@ -37,6 +37,8 @@ import android.graphics.RectF;
 import android.location.Location;
 import android.location.LocationManager;
 import android.media.AudioManager;
+import android.media.MediaExtractor;
+import android.media.MediaFormat;
 import android.media.MediaMetadataRetriever;
 import android.media.MediaScannerConnection;
 import android.net.ConnectivityManager;
@@ -2704,11 +2706,63 @@ public class U {
     return Lang.obtainLocale(localeStr);
   }
 
+  private static long findTrimFrameTimeUs (String path, long cutUs) throws IOException {
+    MediaExtractor extractor = new MediaExtractor();
+    try {
+      if (path.startsWith("content://")) {
+        extractor.setDataSource(UI.getContext(), Uri.parse(path), null);
+      } else {
+        extractor.setDataSource(path);
+      }
+      for (int i = 0, count = extractor.getTrackCount(); i < count; i++) {
+        String mime = extractor.getTrackFormat(i).getString(MediaFormat.KEY_MIME);
+        if (mime == null || !mime.startsWith("video/")) {
+          continue;
+        }
+        extractor.selectTrack(i);
+        extractor.seekTo(cutUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
+
+        long frameUs = extractor.getSampleTime();
+        if (frameUs < cutUs) {
+          frameUs = -1;
+        }
+        // If the next sync sample is the best candidate, check its GOP for leading B-frames.
+        boolean scanningNextGop = false;
+        while (frameUs != cutUs && extractor.advance()) {
+          long sampleUs = extractor.getSampleTime();
+          boolean isBetterFrame = sampleUs >= cutUs && (frameUs < 0 || sampleUs < frameUs);
+          if (isBetterFrame) {
+            frameUs = sampleUs;
+          }
+          if ((extractor.getSampleFlags() & MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+            if (scanningNextGop || !isBetterFrame || sampleUs <= cutUs) {
+              break;
+            }
+            scanningNextGop = true;
+          }
+        }
+        if (frameUs >= cutUs) {
+          return frameUs;
+        }
+        break;
+      }
+      throw new IOException("No video sample at or after the trim start");
+    } finally {
+      extractor.release();
+    }
+  }
+
   public static @Nullable Bitmap tryDecodeVideoThumb (String path, long timeUs, int dstWidth, int dstHeight, @Nullable int[] rotation) {
     Bitmap bitmap = null;
     MediaMetadataRetriever retriever = null;
     try {
       retriever = U.openRetriever(path);
+      // Seek to a retained sample, not the closest frame before the cut or the next keyframe.
+      int frameOption = MediaMetadataRetriever.OPTION_NEXT_SYNC;
+      if (timeUs > 0) {
+        timeUs = findTrimFrameTimeUs(path, timeUs);
+        frameOption = MediaMetadataRetriever.OPTION_CLOSEST;
+      }
       if (rotation != null) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
           rotation[0] = StringUtils.parseInt(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION));
@@ -2719,7 +2773,7 @@ public class U {
           int videoWidth = StringUtils.parseInt(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH));
           int videoHeight = StringUtils.parseInt(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT));
           if (Math.max(dstWidth, dstHeight) < Math.max(videoWidth, videoHeight)) {
-            bitmap = retriever.getScaledFrameAtTime(timeUs, timeUs == -1 ? MediaMetadataRetriever.OPTION_CLOSEST_SYNC : MediaMetadataRetriever.OPTION_NEXT_SYNC, dstWidth, dstHeight);
+            bitmap = retriever.getScaledFrameAtTime(timeUs, timeUs == -1 ? MediaMetadataRetriever.OPTION_CLOSEST_SYNC : frameOption, dstWidth, dstHeight);
           }
         }
       }
@@ -2727,12 +2781,12 @@ public class U {
         if (timeUs == -1) {
           bitmap = retriever.getFrameAtTime();
         } else {
-          bitmap = retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_NEXT_SYNC);
+          bitmap = retriever.getFrameAtTime(timeUs, frameOption);
         }
       }
     } catch (IllegalArgumentException ignored) {
       // Assume this is a corrupt video file
-    } catch (RuntimeException | FileNotFoundException ignored) {
+    } catch (RuntimeException | IOException ignored) {
       // Assume this is a corrupt video file.
     }
     U.closeRetriever(retriever);
