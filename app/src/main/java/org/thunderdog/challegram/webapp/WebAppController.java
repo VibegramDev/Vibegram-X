@@ -186,7 +186,7 @@ public class WebAppController extends ViewController<WebAppController.Args> impl
   private static final float STICKY_RANGE = 64f, STICKY_RANGE_LANDSCAPE = 8f;
   private static final float FLING_DOWN_VELOCITY = 650f, FLING_UP_VELOCITY = 700f;
   private static final float LONG_DRAG_DISTANCE = 200f, CONTENT_DRAG_DEAD_ZONE = 60f;
-  private static final long LONG_DRAG_DURATION = 250L, CONTEXT_OPEN_DELAY = 220L;
+  private static final long LONG_DRAG_DURATION = 250L;
   private static final float HEADER_CLOSE_WIDTH = 56f, HEADER_BUTTON_WIDTH = 48f;
   private static final float HEADER_BUTTONS_MARGIN = 4f, HEADER_TITLE_GAP = 12f;
   private static final float PILL_HEIGHT = 30f, PILL_MARGIN = 8f, PILL_BUTTON_WIDTH = 36f;
@@ -249,6 +249,7 @@ public class WebAppController extends ViewController<WebAppController.Args> impl
   private int restingPosition = POSITION_COMPACT;
   private long fullscreenEnteredAt;
   private @Nullable Bitmap tabPreview;
+  private boolean isCapturingTabRestorePreview;
   private @Nullable RunnableData<String> qrCodeListener;
   private @Nullable RunnableBool qrClosedListener;
   private @Nullable ValueCallback<Uri[]> fileChooserCallback;
@@ -1864,6 +1865,11 @@ public class WebAppController extends ViewController<WebAppController.Args> impl
   // WebAppTab
 
   @Override
+  public long getTabBotUserId () {
+    return getBotUserId();
+  }
+
+  @Override
   public CharSequence getTabTitle () {
     return getBotName();
   }
@@ -1879,7 +1885,53 @@ public class WebAppController extends ViewController<WebAppController.Args> impl
   }
 
   @Override
+  public @Nullable RestorePreview getTabRestorePreview (int width, int height) {
+    if (!isMinimized || isClosing || width <= 0 || height <= 0) {
+      return null;
+    }
+    final int oldPosition = targetPosition;
+    Bitmap bitmap = null;
+    isCapturingTabRestorePreview = true;
+    try {
+      // A minimized GONE sheet may still have the dimensions from before a fold or rotation.
+      targetPosition = isFullscreen ? POSITION_FULLSCREEN : restingPosition;
+      sheetLayout.measure(
+        View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+        View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+      sheetLayout.layout(0, 0, width, height);
+      sheetTop = getPositionTop(targetPosition);
+      applyPosition();
+      headerAnimator.setValue(!isFullscreen, false);
+      updateHeaderAppearance();
+      final int left = sheetLayout.sheetLeft, right = sheetLayout.sheetRight;
+      bitmap = Bitmap.createBitmap(right - left, height, Bitmap.Config.ARGB_8888);
+      Canvas canvas = new Canvas(bitmap);
+      canvas.translate(-left, 0);
+      sheetLayout.draw(canvas);
+      return new RestorePreview(bitmap, new RectF(left, 0, right, height),
+        sheetLayout.isPaneSheet || isFullscreen ? 0f : DIM_ALPHA / 255f);
+    } catch (Throwable t) {
+      if (bitmap != null) bitmap.recycle();
+      Log.e("Cannot capture the restored mini app sheet", t);
+      return null;
+    } finally {
+      // Preparing the drawing must not resume the app, remove its tab or publish a viewport.
+      targetPosition = oldPosition;
+      sheetTop = getPositionTop(oldPosition);
+      applyPosition();
+      headerAnimator.setValue(false, false);
+      updateHeaderAppearance();
+      isCapturingTabRestorePreview = false;
+    }
+  }
+
+  @Override
   public void restoreFromTab () {
+    restoreFromTab(true);
+  }
+
+  @Override
+  public void restoreFromTab (boolean animated) {
     if (!isMinimized || isClosing) {
       return;
     }
@@ -1895,21 +1947,49 @@ public class WebAppController extends ViewController<WebAppController.Args> impl
       webView.onResume();
     }
     bridge.onVisibilityChanged(true);
-    sheetTop = hiddenTop;
-    applyPosition();
-    animatePosition(isFullscreen ? POSITION_FULLSCREEN : restingPosition);
-    final Args args = getArgumentsStrict();
-    if (args.needsContext) {
-      ViewController<?> c = context().navigation().getCurrentStackItem();
-      long botChatId = ChatId.fromUserId(args.botUserId);
-      if (!(c instanceof MessagesController && ((MessagesController) c).getChatId() == botChatId)) {
-        sheetLayout.postDelayed(() -> {
-          if (!isDestroyed() && !isMinimized) {
-            tdlib.ui().openPrivateChat(this, args.botUserId, null);
-          }
-        }, CONTEXT_OPEN_DELAY);
-      }
+    if (animated) {
+      sheetTop = hiddenTop;
+      applyPosition();
+      animatePosition(isFullscreen ? POSITION_FULLSCREEN : restingPosition);
+    } else {
+      positionAnimator.cancel();
+      targetPosition = isFullscreen ? POSITION_FULLSCREEN : restingPosition;
+      sheetTop = fromTop = toTop = getPositionTop(targetPosition);
+      applyPosition();
+      headerAnimator.setValue(!isFullscreen, false);
+      updateHeaderAppearance();
+      onPositionAnimationFinished();
     }
+  }
+
+  @Override
+  public void restoreFromTab (boolean animated, Runnable onReady) {
+    restoreFromTab(animated);
+    if (animated || isMinimized || isClosing || webView == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+      onReady.run();
+      return;
+    }
+    final WebView restoredView = webView;
+    final android.view.ViewTreeObserver observer = restoredView.getViewTreeObserver();
+    observer.addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener() {
+      @Override
+      public boolean onPreDraw () {
+        (observer.isAlive() ? observer : restoredView.getViewTreeObserver()).removeOnPreDrawListener(this);
+        if (isMinimized || isClosing || webView != restoredView) {
+          onReady.run();
+        } else {
+          // Wait until the final layout has reached WebView's asynchronous renderer.
+          restoredView.postVisualStateCallback(0, new WebView.VisualStateCallback() {
+            @Override
+            public void onComplete (long requestId) {
+              onReady.run();
+            }
+          });
+        }
+        return true;
+      }
+    });
+    restoredView.invalidate();
   }
 
   @Override
@@ -2478,7 +2558,9 @@ public class WebAppController extends ViewController<WebAppController.Args> impl
         }
         updateHeaderAppearance();
         applyPosition();
-        sendViewport(false, true);
+        if (!isCapturingTabRestorePreview) {
+          sendViewport(false, true);
+        }
       }
       if (onLaidOut != null) {
         Runnable runnable = onLaidOut;

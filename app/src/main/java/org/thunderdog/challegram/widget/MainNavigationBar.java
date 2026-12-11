@@ -351,6 +351,11 @@ public class MainNavigationBar extends FrameLayoutFix implements Destroyable {
   }
 
 
+  /** Shared with Mini App buttons so bot and profile avatars have identical bounds. */
+  public static int getAvatarSize () {
+    return Screen.dp(AVATAR_SIZE);
+  }
+
   public static int getBarHeight () {
     return Screen.dp(BAR_HEIGHT);
   }

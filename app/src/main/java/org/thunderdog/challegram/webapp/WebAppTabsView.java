@@ -24,7 +24,6 @@ import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
-import android.os.Build;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -32,39 +31,23 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
 import android.view.ViewTreeObserver;
-import android.widget.FrameLayout;
 
-import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.core.view.ViewCompat;
-import androidx.core.view.accessibility.AccessibilityNodeInfoCompat;
 
-import org.drinkless.tdlib.TdApi;
 import org.thunderdog.challegram.BaseActivity;
 import org.thunderdog.challegram.R;
 import org.thunderdog.challegram.core.Lang;
 import org.thunderdog.challegram.navigation.DrawerController;
-import org.thunderdog.challegram.navigation.NavigationController;
-import org.thunderdog.challegram.navigation.ViewController;
-import org.thunderdog.challegram.telegram.GlobalAccountListener;
-import org.thunderdog.challegram.telegram.TdlibAccount;
-import org.thunderdog.challegram.telegram.TdlibManager;
+import org.thunderdog.challegram.ui.MainController;
 import org.thunderdog.challegram.theme.ColorState;
-import org.thunderdog.challegram.theme.M3;
-import org.thunderdog.challegram.theme.Theme;
 import org.thunderdog.challegram.theme.ThemeChangeListener;
 import org.thunderdog.challegram.theme.ThemeManager;
 import org.thunderdog.challegram.tool.Drawables;
 import org.thunderdog.challegram.tool.Paints;
 import org.thunderdog.challegram.tool.Screen;
-import org.thunderdog.challegram.tool.Views;
-import org.thunderdog.challegram.unsorted.Settings;
-import org.thunderdog.challegram.util.text.Counter;
 import org.thunderdog.challegram.util.text.Text;
 import org.thunderdog.challegram.util.text.TextColorSet;
-import org.thunderdog.challegram.widget.M3BottomScrimView;
 import org.thunderdog.challegram.widget.MainNavigationBar;
-import org.thunderdog.challegram.widget.RootFrameLayout;
 
 import java.util.List;
 
@@ -74,33 +57,14 @@ import me.vkryl.android.animator.FactorAnimator;
 import me.vkryl.android.widget.FrameLayoutFix;
 import me.vkryl.core.MathUtils;
 
-/**
- * Minimized mini apps of the current account: a floating button with their number at the end of
- * the dock of the chat list (the dock moves aside, so both stay centered together). Chats show the
- * same button among their own floating buttons, other screens none. A tap reopens the only app or
- * shows all of them, a long press always shows all of them.
- */
+/** Separate Mini App circles alongside the main dock, clipped and animated with its screen. */
 @SuppressLint("ViewConstructor")
-public final class WebAppTabsView extends View implements
-  RootFrameLayout.MarginModifier,
-  FactorAnimator.Target,
-  WebAppTabs.Listener,
-  WebAppTabs.Button,
-  GlobalAccountListener,
-  ThemeChangeListener,
-  Lang.Listener,
+public final class WebAppTabsView extends FrameLayoutFix implements
+  FactorAnimator.Target, WebAppTabs.Listener, ThemeChangeListener, Lang.Listener,
   ViewTreeObserver.OnPreDrawListener {
-
-  /** Corner radius of the cards in the overlay of all tabs. */
   static final float CARD_RADIUS = 18f;
-
-  /** Room around the button for its shadow. */
-  private static final float SHADOW_PADDING = 8f;
-  private static final float ICON_SCALE = 1.2f;
-  private static final float BADGE_OFFSET_X = 10f, BADGE_OFFSET_Y = 8f;
-
-  /** Close icon, bot name and expand icon of the cards in the overlay of all tabs. */
   static final class CardHeader {
+    private static final float CLOSE_SIZE = 48f;
     /** Icons are centered at the pill's ends, like the buttons of the composer. */
     private static final float CLOSE_ICON_X = 28f;
     private static final float EXPAND_ICON_X = 28f;
@@ -140,6 +104,13 @@ public final class WebAppTabsView extends View implements
       return Lang.rtl() ? x > card.right - size : x < card.left + size;
     }
 
+    static void getCloseBounds (RectF card, float centerY, Rect out) {
+      int size = Screen.dp(CLOSE_SIZE);
+      int centerX = Lang.rtl() ? (int) card.right - Screen.dp(CLOSE_ICON_X) : (int) card.left + Screen.dp(CLOSE_ICON_X);
+      int left = centerX - size / 2;
+      out.set(left, (int) (centerY - size / 2f), left + size, (int) (centerY + size / 2f));
+    }
+
     void draw (Canvas c, RectF card, float centerY, @Nullable Text title, int contentColor, float alpha, float expandAlpha) {
       final boolean rtl = Lang.rtl();
       if (iconColor != contentColor || iconPaint.getColorFilter() == null) {
@@ -165,414 +136,153 @@ public final class WebAppTabsView extends View implements
   }
 
   private final BaseActivity activity;
+  private final MainController owner;
   private final BoolAnimator visibleAnimator;
-  private final Counter counter;
-  private final Drawable icon;
-  private final Drawable ripple;
-  private final Paint shadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-  private final RectF rect = new RectF();
-  private final Rect rippleBounds = new Rect();
   private final int[] dockLocation = new int[2], parentLocation = new int[2];
-
-  private int accountId = -1;
-  private int count;
+  private int count = -1, slots = -1;
+  private boolean isOnScreen, isContentCovered;
   private float dockAlpha = 1f;
-  private int legacyRightInset, legacyLeftInset, bottomMargin;
-  private boolean isContentCovered, isOnScreen, isHidden;
 
-  WebAppTabsView (BaseActivity activity) {
+  public WebAppTabsView (BaseActivity activity, MainController owner) {
     super(activity);
     this.activity = activity;
-    this.visibleAnimator = new BoolAnimator(0, this, AnimatorUtils.DECELERATE_INTERPOLATOR, 180L);
-    this.icon = Drawables.get(getResources(), R.drawable.vg_bot_webview_20);
-    // The colors of the unread badge of the dock, in the primary role: the number is no alert
-    this.counter = new Counter.Builder()
-      .textSize(11f)
-      .colorSet(new TextColorSet() {
-        @Override
-        public int defaultTextColor () {
-          return M3.onPrimary();
-        }
-
-        @Override
-        public int backgroundColor (boolean isPressed) {
-          return M3.primary();
-        }
-
-        @Override
-        public int outlineColor (boolean isPressed) {
-          return getColor();
-        }
-      })
-      .callback(this)
-      .build();
-    final int padding = getInset();
-    ripple = Theme.transparentRoundSelector(MainNavigationBar.getBarHeight() / 2f);
-    ripple.setCallback(this);
-    rippleBounds.set(padding, padding, padding + MainNavigationBar.getBarHeight(),
-      padding + MainNavigationBar.getBarHeight());
-    ripple.setBounds(rippleBounds);
-
-    setOnClickListener(v -> WebAppTabs.open(activity, accountId, this, false));
-    setOnLongClickListener(v -> {
-      WebAppTabs.open(activity, accountId, this, true);
-      return true;
-    });
-    updateAccessibilityActions();
+    this.owner = owner;
+    visibleAnimator = new BoolAnimator(0, this, AnimatorUtils.DECELERATE_INTERPOLATOR, 180L);
+    setClipChildren(false);
+    setClipToPadding(false);
+    setLayoutParams(FrameLayoutFix.newParams(0, MainNavigationBar.getBarHeight() + getInset() * 2, Gravity.TOP | Gravity.LEFT));
     setVisibility(View.GONE);
-    final int size = MainNavigationBar.getBarHeight() + padding * 2;
-    setLayoutParams(FrameLayoutFix.newParams(size, size, Gravity.BOTTOM | Gravity.RIGHT));
   }
+  public int getInset () { return WebAppTabButton.getShadowInset(); }
 
-  // WebAppTabs.Button
-
-  @Override
-  public View getView () {
-    return this;
-  }
-
-  @Override
-  public int getInset () {
-    return Screen.dp(SHADOW_PADDING);
-  }
-
-  @Override
-  public float getRadius () {
-    return MainNavigationBar.getBarHeight() / 2f;
-  }
-
-  @Override
-  public int getColor () {
-    return M3.surfaceContainer();
-  }
-
-  @Override
-  public void setHidden (boolean isHidden) {
-    if (this.isHidden != isHidden) {
-      this.isHidden = isHidden;
-      updateVisibility(false);
-    }
-  }
-
-  // Lifecycle
-
-  @Override
-  protected void onAttachedToWindow () {
+  @Override protected void onAttachedToWindow () {
     super.onAttachedToWindow();
     WebAppTabs.addListener(this);
-    TdlibManager.instance().global().addAccountListener(this);
     ThemeManager.instance().addThemeListener(this);
     Lang.addLanguageListener(this);
     getViewTreeObserver().addOnPreDrawListener(this);
-    setAccountId(activity.hasTdlib() ? activity.currentTdlib().id() : -1);
+    // A new persistent layer has no measured width during attach. Resolve its
+    // slots in onPreDraw, after layout, rather than briefly replacing them by zero.
   }
-
-  @Override
-  protected void onDetachedFromWindow () {
-    super.onDetachedFromWindow();
+  @Override protected void onDetachedFromWindow () {
     WebAppTabs.removeListener(this);
-    TdlibManager.instance().global().removeAccountListener(this);
     ThemeManager.instance().removeThemeListener(this);
     Lang.removeLanguageListener(this);
     getViewTreeObserver().removeOnPreDrawListener(this);
+    // The persistent dock is reparented on section/Chats transitions, not hidden.
+    // Keep its appearance factor; onPreDraw checks actual visibility after attach.
+    super.onDetachedFromWindow();
   }
-
-  @Override
-  public void onAccountSwitched (
-    TdlibAccount newAccount,
-    TdApi.User profile,
-    int reason,
-    TdlibAccount oldAccount
-  ) {
-    setAccountId(newAccount.id);
+  @Override public void onTabsChanged (int accountId) {
+    if (owner.tdlib().id() == accountId) updateButtons(true);
   }
-
-  @Override
-  public boolean needsTempUpdates () {
-    return true;
+  @Override public boolean needsTempUpdates () { return true; }
+  @Override public void onThemeColorsChanged (boolean areTemp, @Nullable ColorState state) {
+    for (int i = 0; i < getChildCount(); i++) getChildAt(i).invalidate();
   }
-
-  @Override
-  public void onThemeColorsChanged (boolean areTemp, @Nullable ColorState state) {
-    invalidate();
-  }
-
-  @Override
-  public void onTabsChanged (int accountId) {
-    if (this.accountId == accountId) {
-      updateCount(true);
-    }
-  }
-
-  @Override
-  public void onLanguagePackEvent (int event, int arg1) {
+  @Override public void onLanguagePackEvent (int event, int arg1) {
     if (event != Lang.EVENT_DATE_FORMAT_CHANGED) {
-      updateLayoutParams();
-      updateContentDescription();
-      updateAccessibilityActions();
+      for (int i = 0; i < getChildCount(); i++) ((WebAppTabButton) getChildAt(i)).refreshContentDescription();
     }
   }
 
-  private void setAccountId (int accountId) {
-    if (this.accountId != accountId) {
-      this.accountId = accountId;
-      updateCount(false);
+  private void updateButtons (boolean animated) {
+    List<WebAppTab> tabs = WebAppTabs.list(owner.tdlib().id());
+    int newSlots = owner.getMiniAppsDockSlots();
+    if (!animated && count == tabs.size() && slots == newSlots) return;
+    java.util.ArrayList<WebAppTab> previousTabs = new java.util.ArrayList<>(getChildCount());
+    for (int i = 0; i < getChildCount(); i++) previousTabs.add(((WebAppTabButton) getChildAt(i)).getTab());
+    int previousCount = count;
+    count = tabs.size();
+    while (getChildCount() > newSlots) {
+      WebAppTabButton button = (WebAppTabButton) getChildAt(getChildCount() - 1);
+      removeView(button);
+      button.performDestroy();
     }
-  }
-
-  private void updateCount (boolean animated) {
-    count = WebAppTabs.count(accountId);
-    if (count > 0) {
-      counter.setCount(count, false, animated && visibleAnimator.getFloatValue() > 0f);
+    int size = MainNavigationBar.getBarHeight(), step = size + MainNavigationBar.getDockButtonGap();
+    while (getChildCount() < newSlots) addView(new WebAppTabButton(activity));
+    int individual = WebAppButtonLayout.individualCount(count, newSlots);
+    for (int i = 0; i < newSlots; i++) {
+      WebAppTabButton button = (WebAppTabButton) getChildAt(i);
+      int physicalIndex = Lang.rtl() ? newSlots - 1 - i : i;
+      FrameLayoutFix.LayoutParams p = FrameLayoutFix.newParams(size + getInset() * 2, size + getInset() * 2, Gravity.TOP | Gravity.LEFT);
+      p.leftMargin = physicalIndex * step;
+      ViewGroup.LayoutParams current = button.getLayoutParams();
+      if (!(current instanceof FrameLayoutFix.LayoutParams) || ((FrameLayoutFix.LayoutParams) current).leftMargin != p.leftMargin || current.width != p.width) button.setLayoutParams(p);
+      WebAppTab tab = i < individual ? tabs.get(i) : null;
+      button.bind(owner.tdlib().id(), tab, i < individual ? 0 : WebAppButtonLayout.overflowCount(count, newSlots));
+      // The group may already be visible while another app is open. Animate the returning
+      // app itself, not only the transition between an empty and a non-empty registry.
+      if (animated && (tab != null ? !previousTabs.contains(tab) : count > previousCount))
+        button.animateAppearance();
     }
-    updateContentDescription();
+    slots = newSlots;
+    int width = slots == 0 ? 0 : slots * step - MainNavigationBar.getDockButtonGap() + getInset() * 2;
+    ViewGroup.LayoutParams params = getLayoutParams();
+    if (params.width != width) { params.width = width; setLayoutParams(params); }
     updateVisibility(animated);
   }
 
-  private void updateContentDescription () {
-    List<WebAppTab> tabs = WebAppTabs.list(accountId);
-    if (tabs.isEmpty()) {
-      setContentDescription(null);
-      return;
-    }
-    String title = tabs.get(0).getTabTitle().toString();
-    setContentDescription(tabs.size() > 1 ?
-      Lang.plural(R.string.vg_BotMoreTabs, tabs.size() - 1, title) : title);
-  }
-
-  // Placement
-
-  @Override
-  public boolean onPreDraw () {
+  @Override public boolean onPreDraw () {
+    updateButtons(false);
     View dock = findDock();
     setOnScreen(dock != null);
-    setContentCovered(checkContentCovered());
-    if (dock != null) {
-      placeNextToDock(dock);
+    DrawerController drawer = activity.getDrawer();
+    View content = activity.getContentView();
+    boolean covered = (drawer != null && drawer.getShowFactor() > 0f) ||
+      activity.getRecordAudioVideoController().isOpen() || content.getParent() == null || content.getTranslationY() != 0f;
+    if (isContentCovered != covered) {
+      isContentCovered = covered;
+      updateVisibility(!covered);
     }
+    if (dock != null) placeNextToDock(dock);
     return true;
   }
-
   private @Nullable View findDock () {
-    NavigationController navigation = activity.navigation();
-    ViewController<?> current = navigation != null ? navigation.getCurrentStackItem() : null;
-    View dock = current != null ? current.getMiniAppsDock() : null;
+    // Never use the incoming stack top to hide an outgoing screen's dock buttons.
+    View dock = owner.getMiniAppsDock();
     return dock != null && dock.isShown() ? dock : null;
   }
-
-  /** Centered on the dock vertically, at its end, like the search button of the iOS tab bar. */
   private void placeNextToDock (View dock) {
     View parent = (View) getParent();
     dock.getLocationInWindow(dockLocation);
     parent.getLocationInWindow(parentLocation);
-    final int size = MainNavigationBar.getBarHeight();
-    final int gap = MainNavigationBar.getDockButtonGap();
-    final float dockLeft = dockLocation[0] - parentLocation[0];
-    final float left = Lang.rtl() ? dockLeft - gap - size : dockLeft + dock.getWidth() + gap;
-    final float centerY = dockLocation[1] - parentLocation[1] + dock.getHeight() / 2f;
+    float dockLeft = dockLocation[0] - parentLocation[0];
+    float left = dockLeft - MainNavigationBar.getDockButtonGap() - (getLayoutParams().width - getInset() * 2);
     setTranslationX(left - getInset() - getLeft());
-    setTranslationY(centerY - (getTop() + getHeight() / 2f));
-    // The dock fades out for the search: the button goes with it
+    setTranslationY(dockLocation[1] - parentLocation[1] + dock.getHeight() / 2f - (getTop() + getHeight() / 2f));
     float alpha = 1f;
-    View view = dock;
-    while (view != null && view != parent) {
-      alpha *= view.getAlpha();
-      ViewParent viewParent = view.getParent();
-      view = viewParent instanceof View ? (View) viewParent : null;
+    for (View v = dock; v != null && v != parent; ) {
+      alpha *= v.getAlpha();
+      ViewParent p = v.getParent();
+      v = p instanceof View ? (View) p : null;
     }
-    setDockAlpha(alpha);
+    if (dockAlpha != alpha) { dockAlpha = alpha; applyVisibilityFactor(); }
   }
-
-  private void setDockAlpha (float alpha) {
-    if (this.dockAlpha != alpha) {
-      this.dockAlpha = alpha;
-      applyVisibilityFactor();
+  private void setOnScreen (boolean onScreen) {
+    if (isOnScreen != onScreen) {
+      isOnScreen = onScreen;
+      updateVisibility(onScreen);
     }
   }
-
-  private void setOnScreen (boolean isOnScreen) {
-    if (this.isOnScreen != isOnScreen) {
-      this.isOnScreen = isOnScreen;
-      if (!isOnScreen) {
-        cancelLongPress();
-        setPressed(false);
-      }
-      // The dock can move to the old button's position as soon as the anchor is lost.
-      updateVisibility(isOnScreen);
-    }
-  }
-
-  /**
-   * The button belongs to the content, but lies above it in the root view: it must not stay on top
-   * of the drawer and the recorder of voice and video messages, which are inside the content, nor
-   * of the camera, which slides the content away and then removes it.
-   */
-  private boolean checkContentCovered () {
-    DrawerController drawer = activity.getDrawer();
-    View contentView = activity.getContentView();
-    return (drawer != null && drawer.getShowFactor() > 0f) ||
-      activity.getRecordAudioVideoController().isOpen() ||
-      contentView.getParent() == null ||
-      contentView.getTranslationY() != 0f;
-  }
-
-  private void setContentCovered (boolean isCovered) {
-    if (this.isContentCovered != isCovered) {
-      this.isContentCovered = isCovered;
-      cancelLongPress();
-      setPressed(false);
-      updateVisibility(false);
-    }
-  }
-
   private void updateVisibility (boolean animated) {
-    boolean isVisible = count > 0 && isOnScreen && !isContentCovered && !isHidden;
-    if (isVisible) {
-      setVisibility(View.VISIBLE);
-    }
-    visibleAnimator.setValue(isVisible, animated);
-    if (!isVisible && !animated) {
-      setVisibility(View.GONE);
-    }
+    boolean visible = slots > 0 && isOnScreen && !isContentCovered;
+    if (visible) setVisibility(View.VISIBLE);
+    visibleAnimator.setValue(visible, animated);
+    if (!visible && !animated) setVisibility(View.GONE);
   }
-
-  @Override
-  public void onApplyMarginInsets (
-    View child,
-    FrameLayout.LayoutParams params,
-    Rect legacyInsets,
-    Rect insets,
-    Rect insetsWithoutIme
-  ) {
-    // The keyboard covers the button
-    boolean edgeToEdge = Settings.instance().useEdgeToEdge();
-    legacyLeftInset = legacyInsets.left;
-    legacyRightInset = legacyInsets.right;
-    bottomMargin = (edgeToEdge ? insetsWithoutIme.bottom : legacyInsets.bottom) +
-      MainNavigationBar.getBarBottomMargin() - getInset();
-    applyLayoutParams(params);
-  }
-
-  private void updateLayoutParams () {
-    FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) getLayoutParams();
-    if (params != null) {
-      applyLayoutParams(params);
-      setLayoutParams(params);
-    }
-  }
-
-  /** In the bottom end corner, as far from the edges as the dock and the floating composer. */
-  private void applyLayoutParams (FrameLayout.LayoutParams params) {
-    final boolean rtl = Lang.rtl();
-    final int margin = MainNavigationBar.getBarMargin() - getInset();
-    params.gravity = Gravity.BOTTOM | (rtl ? Gravity.LEFT : Gravity.RIGHT);
-    Views.setMargins(params,
-      rtl ? legacyLeftInset + margin : 0,
-      0,
-      rtl ? 0 : legacyRightInset + margin,
-      bottomMargin
-    );
-  }
-
-  // Animation
-
-  @Override
-  public void onFactorChanged (int id, float factor, float fraction, FactorAnimator callee) {
-    applyVisibilityFactor();
-  }
-
   private void applyVisibilityFactor () {
-    final float factor = visibleAnimator.getFloatValue();
-    final float scale = MathUtils.fromTo(.6f, 1f, factor);
+    float factor = visibleAnimator.getFloatValue();
     setAlpha(MathUtils.clamp(factor) * dockAlpha);
-    setScaleX(scale);
-    setScaleY(scale);
+    setScaleX(MathUtils.fromTo(.6f, 1f, factor));
+    setScaleY(MathUtils.fromTo(.6f, 1f, factor));
   }
-
-  @Override
-  public boolean dispatchTouchEvent (MotionEvent event) {
-    return visibleAnimator.getValue() && dockAlpha > 0f && findDock() != null &&
-      super.dispatchTouchEvent(event);
+  @Override public void onFactorChanged (int id, float factor, float fraction, FactorAnimator callee) { applyVisibilityFactor(); }
+  @Override public void onFactorChangeFinished (int id, float factor, FactorAnimator callee) { if (factor == 0f) setVisibility(View.GONE); }
+  @Override public boolean dispatchTouchEvent (MotionEvent event) {
+    return visibleAnimator.getValue() && dockAlpha > 0f && findDock() != null && super.dispatchTouchEvent(event);
   }
-
-  @Override
-  public void onFactorChangeFinished (int id, float finalFactor, FactorAnimator callee) {
-    if (finalFactor == 0f) {
-      setVisibility(View.GONE);
-    }
-  }
-
-  // Drawing
-
-  @Override
-  protected void onDraw (Canvas c) {
-    final int padding = getInset();
-    final int size = MainNavigationBar.getBarHeight();
-    final float radius = getRadius();
-    rect.set(padding, padding, padding + size, padding + size);
-    M3BottomScrimView.drawShadow(c, shadowPaint, rect, radius, 1f);
-    c.drawRoundRect(rect, radius, radius, Paints.fillingPaint(getColor()));
-    ripple.draw(c);
-
-    final float centerX = rect.centerX(), centerY = rect.centerY();
-    c.save();
-    c.scale(ICON_SCALE, ICON_SCALE, centerX, centerY);
-    Drawables.drawCentered(c, icon, centerX, centerY,
-      Paints.getPorterDuffPaint(M3.onSurfaceVariant()));
-    c.restore();
-
-    // Like the unread badge of the dock: its start cap at the top end corner of the icon
-    final boolean rtl = Lang.rtl();
-    counter.draw(c,
-      centerX + Screen.dp(BADGE_OFFSET_X) * (rtl ? -1 : 1),
-      centerY - Screen.dp(BADGE_OFFSET_Y),
-      rtl ? Gravity.RIGHT : Gravity.LEFT,
-      1f
-    );
-  }
-
-  @Override
-  protected void drawableStateChanged () {
-    super.drawableStateChanged();
-    ripple.setState(getDrawableState());
-  }
-
-  @Override
-  public void drawableHotspotChanged (float x, float y) {
-    super.drawableHotspotChanged(x, y);
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-      ripple.setHotspot(x, y);
-    }
-  }
-
-  @Override
-  public void jumpDrawablesToCurrentState () {
-    super.jumpDrawablesToCurrentState();
-    ripple.jumpToCurrentState();
-  }
-
-  @Override
-  protected boolean verifyDrawable (@NonNull Drawable who) {
-    return who == ripple || super.verifyDrawable(who);
-  }
-
-  // Accessibility: a click opens the apps, dismiss closes the newest one
-
-  private void updateAccessibilityActions () {
-    ViewCompat.replaceAccessibilityAction(
-      this,
-      AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_DISMISS,
-      Lang.getString(R.string.vg_Close),
-      (view, arguments) -> closeFrontTab()
-    );
-  }
-
-  private boolean closeFrontTab () {
-    List<WebAppTab> tabs = WebAppTabs.list(accountId);
-    if (tabs.isEmpty()) {
-      return false;
-    }
-    tabs.get(0).closeFromTab(false);
-    return true;
+  public void performDestroy () {
+    for (int i = 0; i < getChildCount(); i++) ((WebAppTabButton) getChildAt(i)).performDestroy();
   }
 }

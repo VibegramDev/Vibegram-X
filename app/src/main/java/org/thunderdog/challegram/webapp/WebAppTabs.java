@@ -18,6 +18,7 @@ package org.thunderdog.challegram.webapp;
 
 import android.content.ComponentCallbacks2;
 import android.content.res.Configuration;
+import android.graphics.RectF;
 import android.view.View;
 
 import androidx.annotation.ColorInt;
@@ -31,7 +32,6 @@ import org.thunderdog.challegram.telegram.GlobalAccountListener;
 import org.thunderdog.challegram.telegram.Tdlib;
 import org.thunderdog.challegram.telegram.TdlibAccount;
 import org.thunderdog.challegram.telegram.TdlibManager;
-import org.thunderdog.challegram.widget.RootFrameLayout;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -55,6 +55,13 @@ public final class WebAppTabs {
 
     /** Space between the bounds of the view and the drawn button. */
     int getInset ();
+
+    /** Drawn origin of the transition: the circle or the front card, in local coordinates. */
+    default void getBounds (RectF out) {
+      View view = getView();
+      int inset = getInset();
+      out.set(inset, inset, view.getWidth() - inset, view.getHeight() - inset);
+    }
 
     float getRadius ();
 
@@ -192,23 +199,13 @@ public final class WebAppTabs {
   }
 
   /**
-   * Adds the floating button to the activity, right above its content, so popups added later
-   * stay above it. The button hides itself while the content is covered.
+   * Observes account termination and memory pressure. Widgets belong to their controllers.
    */
   public static void attach (BaseActivity activity) {
     if (!isObserving) {
       isObserving = true;
       TdlibManager.instance().global().addAccountListener(accountListener);
       activity.getApplicationContext().registerComponentCallbacks(memoryListener);
-    }
-    RootFrameLayout rootView = activity.getRootView();
-    View contentView = activity.getContentView();
-    WebAppTabsView buttonView = new WebAppTabsView(activity);
-    int index = rootView.indexOfChild(contentView);
-    if (index != -1) {
-      rootView.addView(buttonView, index + 1);
-    } else {
-      rootView.addView(buttonView);
     }
   }
 

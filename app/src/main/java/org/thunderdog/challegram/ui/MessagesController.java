@@ -310,7 +310,6 @@ import me.vkryl.core.lambda.RunnableData;
 import tgx.td.ChatId;
 import org.thunderdog.challegram.stars.PaidMessages;
 import org.thunderdog.challegram.webapp.WebApp;
-import org.thunderdog.challegram.webapp.WebAppTabs;
 import tgx.td.MessageId;
 import tgx.td.Td;
 import tgx.td.TdConstants;
@@ -365,6 +364,14 @@ public class MessagesController extends ViewController<MessagesController.Argume
   private final M3.RoleShape bottomSpaceBackground = new M3.RoleShape(M3.SURFACE_CONTAINER);
   /** The composer floats like the main screen bar (same margins, height and radius), on phones and tablets. */
   private boolean composerFloating;
+  private org.thunderdog.challegram.webapp.WebAppTabButton miniAppsComposerButton;
+  private int miniAppsComposerSpace;
+  private final org.thunderdog.challegram.webapp.WebAppTabs.Listener miniAppsComposerListener = accountId -> {
+    if (accountId == tdlib.id() && miniAppsComposerButton != null) {
+      updateMiniAppsComposerLayout();
+      contentView.requestLayout();
+    }
+  };
   /** Floating composer: fade and shadow, identical to the tablet dock. */
   private @Nullable M3BottomScrimView composerScrim;
   private FillingSpace bottomSpace;
@@ -414,9 +421,6 @@ public class MessagesController extends ViewController<MessagesController.Argume
   private CircleCounterBadgeView goToNextFoundMessageButtonBadge, goToPrevFoundMessageButtonBadge;
   private FrameLayoutFix scrollToBottomButtonWrap, mentionButtonWrap, reactionsButtonWrap;
   private CircleButton scrollToBottomButton, mentionButton, reactionsButton;
-  private FrameLayoutFix miniAppsButtonWrap;
-  private CircleButton miniAppsButton;
-  private CounterBadgeView miniAppsCountView;
   private CounterBadgeView unreadCountView, mentionCountView, reactionsCountView;
 
   public MessagesController (Context context, Tdlib tdlib) {
@@ -1321,36 +1325,6 @@ public class MessagesController extends ViewController<MessagesController.Argume
     scrollToBottomButtonWrap.addView(unreadCountView);
     scrollToBottomButton.setTag(unreadCountView);
 
-    // Minimized mini apps: the bottom button of the stack
-
-    params = new RelativeLayout.LayoutParams(Screen.dp(118f),
-      Screen.dp(FLOATING_BUTTON_SIZE + FLOATING_BUTTON_PADDING * 2 + 18f));
-    params.addRule(RelativeLayout.ALIGN_PARENT_RIGHT);
-    params.addRule(RelativeLayout.ABOVE, R.id.msg_bottom);
-    params.rightMargin = params.bottomMargin = Screen.dp(16f) - padding;
-
-    miniAppsButtonWrap = new FrameLayoutFix(context);
-    miniAppsButtonWrap.setLayoutParams(params);
-    miniAppsButtonWrap.setAlpha(0f);
-    miniAppsButtonWrap.setVisibility(View.GONE);
-
-    fparams = FrameLayoutFix.newParams(buttonSize, buttonSize, Gravity.RIGHT | Gravity.BOTTOM);
-    miniAppsButton = new CircleButton(context);
-    miniAppsButton.setOnClickListener(v -> openMiniApps(false));
-    miniAppsButton.setOnLongClickListener(v -> openMiniApps(true));
-    addThemeInvalidateListener(miniAppsButton);
-    miniAppsButton.initSquare(R.drawable.vg_bot_webview_20, FLOATING_BUTTON_CORNER,
-      FLOATING_BUTTON_PADDING, ColorId.circleButtonChat, ColorId.circleButtonChatIcon);
-    miniAppsButton.setLayoutParams(fparams);
-    miniAppsButtonWrap.addView(miniAppsButton);
-
-    fparams = FrameLayoutFix.newParams(fparams.width, fparams.height,
-      Gravity.RIGHT | Gravity.BOTTOM);
-    miniAppsCountView = new CounterBadgeView(context);
-    miniAppsCountView.setLayoutParams(fparams);
-    addThemeInvalidateListener(miniAppsCountView);
-    miniAppsButtonWrap.addView(miniAppsCountView);
-
     // Reaction button
 
     params = new RelativeLayout.LayoutParams(Screen.dp(118f), Screen.dp(FLOATING_BUTTON_SIZE + FLOATING_BUTTON_PADDING * 2 + 18f));
@@ -1834,11 +1808,8 @@ public class MessagesController extends ViewController<MessagesController.Argume
     contentView.addView(reactionsButtonWrap);
     contentView.addView(mentionButtonWrap);
     contentView.addView(scrollToBottomButtonWrap);
-    contentView.addView(miniAppsButtonWrap);
     contentView.addView(goToNextFoundMessageButtonBadge);
     contentView.addView(goToPrevFoundMessageButtonBadge);
-    WebAppTabs.addListener(miniAppsListener);
-    updateMiniAppsButton(false);
 
     if (previewMode == PREVIEW_MODE_NONE) {
       contentView.addView(emojiButton);
@@ -1846,6 +1817,15 @@ public class MessagesController extends ViewController<MessagesController.Argume
       contentView.addView(inlineAttachButton);
       contentView.addView(sendButton);
       contentView.addView(messageSenderButton);
+      if (!isInForceTouchMode()) {
+        miniAppsComposerButton = new org.thunderdog.challegram.webapp.WebAppTabButton(context());
+        int size = MainNavigationBar.getBarHeight() + miniAppsComposerButton.getInset() * 2;
+        miniAppsComposerButton.setLayoutParams(new RelativeLayout.LayoutParams(size, size));
+        miniAppsComposerButton.setVisibility(View.GONE);
+        contentView.addView(miniAppsComposerButton);
+        addThemeInvalidateListener(miniAppsComposerButton);
+        org.thunderdog.challegram.webapp.WebAppTabs.addListener(miniAppsComposerListener);
+      }
 
       initSearchControls();
       contentView.addView(searchControlsLayout);
@@ -5155,9 +5135,10 @@ public class MessagesController extends ViewController<MessagesController.Argume
     // TODO chat = null;
 
     if (destroyInstance || !reuseEnabled) {
+      org.thunderdog.challegram.webapp.WebAppTabs.removeListener(miniAppsComposerListener);
+      if (miniAppsComposerButton != null) miniAppsComposerButton.performDestroy();
       super.destroy();
       // The instance is reused for the next chat until then, see TdlibUi.openChat
-      WebAppTabs.removeListener(miniAppsListener);
       if (liveLocation != null) {
         liveLocation.destroy();
         liveLocation = null;
@@ -7408,56 +7389,6 @@ public class MessagesController extends ViewController<MessagesController.Argume
     unreadCountView.setCounter(unreadCount, isMuted, animated);
   }
 
-  private static final int ANIMATOR_MINI_APPS_BUTTON = 23;
-  private final BoolAnimator miniAppsButtonVisible =
-    new BoolAnimator(ANIMATOR_MINI_APPS_BUTTON, this, AnimatorUtils.DECELERATE_INTERPOLATOR, 180L);
-  private final WebAppTabs.Listener miniAppsListener = accountId -> {
-    if (accountId == tdlib.id()) {
-      updateMiniAppsButton(isFocused());
-    }
-  };
-  private final WebAppTabs.Button miniAppsButtonSource = new WebAppTabs.Button() {
-    @Override
-    public View getView () {
-      return miniAppsButton;
-    }
-
-    @Override
-    public int getInset () {
-      return Screen.dp(FLOATING_BUTTON_PADDING);
-    }
-
-    @Override
-    public float getRadius () {
-      return Screen.dp(FLOATING_BUTTON_CORNER);
-    }
-
-    @Override
-    public int getColor () {
-      return Theme.getColor(ColorId.circleButtonChat);
-    }
-
-    @Override
-    public void setHidden (boolean isHidden) {
-      miniAppsButton.setVisibility(isHidden ? View.INVISIBLE : View.VISIBLE);
-      miniAppsCountView.setVisibility(isHidden ? View.INVISIBLE : View.VISIBLE);
-    }
-  };
-
-  private void updateMiniAppsButton (boolean animated) {
-    int count = isInForceTouchMode() ? 0 : WebAppTabs.count(tdlib.id());
-    if (count > 0) {
-      boolean animateCount = animated && miniAppsButtonVisible.getFloatValue() > 0f;
-      miniAppsCountView.setCounter(count, false, animateCount);
-    }
-    miniAppsButtonVisible.setValue(count > 0, animated);
-  }
-
-  private boolean openMiniApps (boolean showAll) {
-    WebAppTabs.open(context(), tdlib.id(), miniAppsButtonSource, showAll);
-    return true;
-  }
-
   private static final int ANIMATOR_MENTION_BUTTON = 7;
   private FactorAnimator mentionButtonAnimator;
   private boolean mentionButtonVisible;
@@ -8075,12 +8006,6 @@ public class MessagesController extends ViewController<MessagesController.Argume
   }
 
   private float getButtonsOffset () {
-    return getMiniAppsButtonOffset() +
-      miniAppsButtonVisible.getFloatValue() * getFloatingButtonStep();
-  }
-
-  /** The bottom slot of the floating buttons, taken by the button of minimized mini apps. */
-  private float getMiniAppsButtonOffset () {
     return getReplyOffset() + getAttachedFilesOffset() + getSearchControlsOffset() + getKeyboardOffset() + (bottomWrap.getVisibility() == View.VISIBLE ? 0 : extraBottomInsetWithoutIme);
   }
 
@@ -8130,9 +8055,6 @@ public class MessagesController extends ViewController<MessagesController.Argume
     float offsetY = -getButtonsOffset();
     if (scrollToBottomButtonWrap != null) {
       scrollToBottomButtonWrap.setTranslationY(offsetY);
-    }
-    if (miniAppsButtonWrap != null) {
-      miniAppsButtonWrap.setTranslationY(-getMiniAppsButtonOffset());
     }
     if (mentionButtonWrap != null) {
       mentionButtonWrap.setTranslationY(getMentionButtonY());
@@ -8752,7 +8674,7 @@ public class MessagesController extends ViewController<MessagesController.Argume
   }
 
   private int getBotMenuButtonMargin () {
-    return (composerFloating ? MainNavigationBar.getBarMargin() : 0) + Screen.dp(8f);
+    return (composerFloating ? MainNavigationBar.getBarMargin() : 0) + Screen.dp(8f) + (Lang.rtl() ? 0 : miniAppsComposerSpace);
   }
 
   private void updateBotMenuButtonPadding (boolean isVisible) {
@@ -9001,6 +8923,7 @@ public class MessagesController extends ViewController<MessagesController.Argume
         inputView.setLayoutParams(inputParams);
         messagesView.post(this::updateMessagesViewInset);
       }
+      updateMiniAppsComposerLayout();
       return;
     }
     composerFloating = true;
@@ -9044,6 +8967,54 @@ public class MessagesController extends ViewController<MessagesController.Argume
     senderParams.leftMargin = senderParams.rightMargin = margin;
     messageSenderButton.setLayoutParams(senderParams);
     invalidateComposerBackground();
+    updateMiniAppsComposerLayout();
+  }
+
+  /** The phone control takes horizontal space only: the keyboard and message list never jump. */
+  private void updateMiniAppsComposerLayout () {
+    if (miniAppsComposerButton == null || inputView == null || !composerFloating) return;
+    int count = org.thunderdog.challegram.webapp.WebAppTabs.count(tdlib.id());
+    boolean tablet = navigationController() != null && navigationController().isTabletSplit();
+    boolean hasComposer = bottomWrap.getVisibility() == View.VISIBLE && inputView.getVisibility() == View.VISIBLE;
+    int space = org.thunderdog.challegram.webapp.WebAppButtonLayout.composerSpace(
+      tablet, hasComposer ? count : 0, MainNavigationBar.getBarHeight(), MainNavigationBar.getDockButtonGap());
+    miniAppsComposerButton.setVisibility(space > 0 ? View.VISIBLE : View.GONE);
+    java.util.List<org.thunderdog.challegram.webapp.WebAppTab> tabs =
+      org.thunderdog.challegram.webapp.WebAppTabs.list(tdlib.id());
+    miniAppsComposerButton.bind(tdlib.id(), count == 1 ? tabs.get(0) : null, count > 1 ? count : 0);
+    if (miniAppsComposerSpace != space) {
+      miniAppsComposerSpace = space;
+      int margin = MainNavigationBar.getBarMargin();
+      LinearLayout.LayoutParams input = (LinearLayout.LayoutParams) inputView.getLayoutParams();
+      input.leftMargin = margin + space;
+      input.rightMargin = margin;
+      inputView.setLayoutParams(input);
+      if (replyBarView != null) {
+        RelativeLayout.LayoutParams reply = (RelativeLayout.LayoutParams) replyBarView.getLayoutParams();
+        reply.leftMargin = margin + space;
+        reply.rightMargin = margin;
+        replyBarView.setLayoutParams(reply);
+      }
+      setComposerButtonMargin(emojiButton, margin + (Lang.rtl() ? 0 : space), Lang.rtl());
+      setComposerButtonMargin(botMenuButtonView, getBotMenuButtonMargin(), Lang.rtl());
+      setComposerButtonMargin(attachButtons, margin + (Lang.rtl() ? space : 0), !Lang.rtl());
+      setComposerButtonMargin(sendButton, margin + (Lang.rtl() ? space : 0), !Lang.rtl());
+      setComposerButtonMargin(inlineAttachButton, margin + Screen.dp(55f) + (Lang.rtl() ? space : 0), !Lang.rtl());
+      RelativeLayout.LayoutParams sender = (RelativeLayout.LayoutParams) messageSenderButton.getLayoutParams();
+      sender.leftMargin = margin + space;
+      sender.rightMargin = margin;
+      messageSenderButton.setLayoutParams(sender);
+      invalidateComposerScrim();
+    }
+    updateMiniAppsComposerButtonPosition();
+  }
+
+  private void updateMiniAppsComposerButtonPosition () {
+    if (miniAppsComposerButton == null || inputView == null || bottomWrap == null) return;
+    int inset = miniAppsComposerButton.getInset();
+    miniAppsComposerButton.setTranslationX(MainNavigationBar.getBarMargin() - inset);
+    miniAppsComposerButton.setTranslationY(bottomWrap.getTop() + inputView.getBottom() - getKeyboardOffset() -
+      MainNavigationBar.getBarHeight() - inset);
   }
 
   /**
@@ -9099,6 +9070,7 @@ public class MessagesController extends ViewController<MessagesController.Argume
       inlineAttachButton.setTranslationY(y);
     }
     messageSenderButton.setTranslationY(y);
+    updateMiniAppsComposerButtonPosition();
 
     int inputHeight = inputView != null ? inputView.getHeight() : 0;
     if (prevButtonsY != y) {
@@ -10067,12 +10039,6 @@ public class MessagesController extends ViewController<MessagesController.Argume
       }
       case ANIMATOR_MENTION_BUTTON: {
         setMentionButtonFactor(factor);
-        checkScrollButtonOffsets();
-        break;
-      }
-      case ANIMATOR_MINI_APPS_BUTTON: {
-        miniAppsButtonWrap.setAlpha(MathUtils.clamp(factor));
-        miniAppsButtonWrap.setVisibility(factor > 0f ? View.VISIBLE : View.GONE);
         checkScrollButtonOffsets();
         break;
       }

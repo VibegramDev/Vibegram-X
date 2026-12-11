@@ -564,9 +564,14 @@ final class TabletNavigationLayout extends FrameLayoutFix {
     int width = MeasureSpec.getSize(widthMeasureSpec);
     int height = MeasureSpec.getSize(heightMeasureSpec);
     int requestedWidth = TabletLayoutPolicy.chatListWidth(width, Screen.density(), getResources().getConfiguration().smallestScreenWidthDp);
+    ViewController<?> first = navigation.getStackSize() > 0 ? navigation.getStack().get(0) : null;
+    int minimumWidth = first instanceof MainController ? ((MainController) first).getTabletMinimumNavigationWidth() : 0;
+    if (TabletLayoutPolicy.masterWidth(width, Screen.density(), requestedWidth, 0, minimumWidth) == 0) {
+      requestedWidth = 0;
+    }
     navigation.updateTabletLayout(requestedWidth);
     railWidth = isSplit() && folderRail != null ? M3FolderRailView.getRailWidth() : 0;
-    listWidth = isSplit() ? TabletLayoutPolicy.masterWidth(width, Screen.density(), requestedWidth, railWidth) : 0;
+    listWidth = isSplit() ? TabletLayoutPolicy.masterWidth(width, Screen.density(), requestedWidth, railWidth, minimumWidth) : 0;
     updateVisibility();
     int detailSpec = MeasureSpec.makeMeasureSpec(width - listWidth, MeasureSpec.EXACTLY);
     int heightSpec = MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY);
