@@ -96,6 +96,8 @@ import org.thunderdog.challegram.navigation.ViewController;
 import org.thunderdog.challegram.navigation.ViewPagerController;
 import org.thunderdog.challegram.navigation.ViewPagerHeaderViewCompact;
 import org.thunderdog.challegram.navigation.ViewPagerTopView;
+import org.thunderdog.challegram.stt.SttManager;
+import org.thunderdog.challegram.stt.SttModel;
 import org.thunderdog.challegram.support.RippleSupport;
 import org.thunderdog.challegram.support.ViewSupport;
 import org.thunderdog.challegram.sync.SyncAdapter;
@@ -149,6 +151,8 @@ import org.thunderdog.challegram.widget.PopupLayout;
 import org.thunderdog.challegram.widget.ShadowView;
 import org.thunderdog.challegram.widget.SnackBar;
 import org.thunderdog.challegram.widget.ViewPager;
+import org.thunderdog.challegram.webapp.WebAppTabs;
+import org.thunderdog.challegram.webapp.WebAppTabsView;
 
 import java.io.BufferedReader;
 import java.io.InputStream;
@@ -222,6 +226,7 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
   /** Phone app bar title. */
   private @Nullable M3MainTitleView titleView;
   private CounterChangeListener navigationCounterListener;
+  private WebAppTabsView miniAppsDockButton;
 
   @Override
   protected View onCreateView (Context context) {
@@ -250,7 +255,11 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
         barHeight = getHeaderHeight();
         bottomMargin = height + getDockChipsRowBottom();
         if (isDockChipsInline() && navigationBar != null) {
-          int endMargin = navigationBar.getCompactBarWidth() + MainNavigationBar.getBarMargin() * 2 - Screen.dp(ViewPagerTopView.CHIP_INSET);
+          int endMargin = navigationBar.getCompactBarWidth() + MainNavigationBar.getBarMargin() * 2
+            - Screen.dp(ViewPagerTopView.CHIP_INSET);
+          if (miniAppsDockShift.getValue()) {
+            endMargin += getMiniAppsButtonSpace();
+          }
           leftMargin = Lang.rtl() ? endMargin : 0;
           rightMargin = Lang.rtl() ? 0 : endMargin;
         } else {
@@ -334,6 +343,61 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
     return !isTabletNavigationBar();
   }
 
+  // Minimized mini apps: their button at the end of the dock, both centered together
+
+  private final BoolAnimator miniAppsDockShift = new BoolAnimator(0,
+    (id, factor, fraction, callee) -> applyMiniAppsDockShift(),
+    AnimatorUtils.DECELERATE_INTERPOLATOR, 180L);
+  private final WebAppTabs.Listener miniAppsListener = accountId -> {
+    if (accountId == tdlib.id()) {
+      updateMiniAppsDockShift(true);
+    }
+  };
+
+  private int getMiniAppsButtonSpace () {
+    return getMiniAppsDockSlots() * (MainNavigationBar.getBarHeight() + MainNavigationBar.getDockButtonGap());
+  }
+
+  public int getMiniAppsDockSlots () {
+    if (navigationBar == null) return 0;
+    View parent = (View) navigationBar.getParent();
+    int width = parent != null ? parent.getWidth() : 0;
+    width -= MainNavigationBar.getBarMargin() * 2;
+    if (isDockChipsInline()) width -= MainNavigationBar.getBarHeight();
+    return org.thunderdog.challegram.webapp.WebAppButtonLayout.dockSlots(
+      WebAppTabs.count(tdlib.id()), width, navigationBar.getCompactBarWidth(),
+      MainNavigationBar.getBarHeight(), MainNavigationBar.getDockButtonGap());
+  }
+
+  private void updateMiniAppsDockShift (boolean animated) {
+    boolean visible = getMiniAppsDockSlots() > 0;
+    boolean inline = isDockChipsInline();
+    miniAppsDockShift.setValue(visible,
+      animated && !inline && navigationBar != null && navigationBar.isShown());
+    applyMiniAppsDockShift();
+    if (inline) {
+      updateBottomBarMargins();
+    }
+  }
+
+  private void applyMiniAppsDockShift () {
+    if (navigationBar != null) {
+      // Mini Apps are physically left of the dock in both text directions. An end-aligned
+      // LTR dock already has room on its left; only the folder row needs to reserve it.
+      float shift = getMiniAppsButtonSpace() * (isDockChipsInline() ? (Lang.rtl() ? 1f : 0f) : .5f) *
+        miniAppsDockShift.getFloatValue();
+      if (navigationBar.getTranslationX() != shift) {
+        navigationBar.setTranslationX(shift);
+        navigationScrim.invalidate();
+      }
+    }
+  }
+
+  @Override
+  public @Nullable View getMiniAppsDock () {
+    return navigationBar;
+  }
+
   @Override
   protected void onCreateView (Context context, FrameLayoutFix contentView, ViewPager pager) {
     this.rootContentView = contentView;
@@ -384,7 +448,7 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
       if (navigationBar == null || navigationBar.getWidth() == 0) {
         return false;
       }
-      float left = navigationBar.getLeft() - view.getLeft();
+      float left = navigationBar.getX() - view.getLeft();
       float top = navigationBar.getTop() - view.getTop();
       out.set(left, top, left + navigationBar.getWidth(), top + navigationBar.getHeight());
       return true;
@@ -392,7 +456,13 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
     addThemeInvalidateListener(navigationScrim);
     contentView.addView(navigationScrim);
     contentView.addView(navigationBar);
-    navigationBar.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> navigationScrim.invalidate());
+    miniAppsDockButton = new WebAppTabsView(context(), this);
+    contentView.addView(miniAppsDockButton);
+    navigationBar.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+      navigationScrim.invalidate();
+      updateMiniAppsDockShift(false);
+    });
+    WebAppTabs.addListener(miniAppsListener);
     checkNavigationBarLayout();
 
     makeStartupChecks();
@@ -1432,7 +1502,7 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
     navigationBar.setItemVisible(MainNavigationBar.ITEM_CALLS, false);
     navigationBar.setItemVisible(MainNavigationBar.ITEM_CONTACTS, true);
 
-    navigationBar.setCompactBar(!isTablet && isDockStyle());
+    navigationBar.setCompactBar(true);
     // Short window with folder chips: the bar at the end, the chips in line with it.
     navigationBar.setCompactBarAtEnd(isDockChipsInline());
     // Over a section this screen is detached (its insets are 0): the system inset comes from the navigation controller.
@@ -1475,6 +1545,20 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
   /** Tablet: the chat list content, under the app bar and the floating bar. */
   public @Nullable View getTabletChatList () {
     return mainWrap;
+  }
+
+  /** Keep the unscaled phone dock and its Mini Apps button inside the tablet's content pane. */
+  public int getTabletMinimumNavigationWidth () {
+    if (navigationBar == null) {
+      return 0;
+    }
+    int width = navigationBar.getCompactBarWidth() + MainNavigationBar.getBarHeight() + MainNavigationBar.getDockButtonGap() +
+      MainNavigationBar.getBarMargin() * 2;
+    if (hasFolders() && !tdlib.settings().displayTabletFoldersBelowSearch()) {
+      width += M3FolderRailView.getRailWidth();
+    }
+    // Reserve the same width without open mini apps so minimizing one never resizes the panes.
+    return width;
   }
 
   /** Tablet: the floating navigation bar at the bottom of the left pane. */
@@ -1684,9 +1768,11 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
       navigationIndex = rootContentView.indexOfChild(navigationScrim);
       rootContentView.removeView(navigationScrim);
       rootContentView.removeView(navigationBar);
+      if (miniAppsDockButton != null) rootContentView.removeView(miniAppsDockButton);
       navigationInOverlay = true;
       layer.addView(navigationScrim);
       layer.addView(navigationBar);
+      if (miniAppsDockButton != null) layer.addView(miniAppsDockButton);
       navigationOverlayVisible.setValue(true, false);
       checkNavigationBarLayout();
       // Moved during a measure pass (fold/unfold): lay out the bar once more.
@@ -1696,6 +1782,7 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
       overlaySelectedItem = -1;
       layer.removeView(navigationScrim);
       layer.removeView(navigationBar);
+      if (miniAppsDockButton != null) layer.removeView(miniAppsDockButton);
       layer.setAlpha(1f);
       layer.setTranslationY(0f);
       layer.setVisibility(View.VISIBLE);
@@ -1706,6 +1793,7 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
       }
       rootContentView.addView(navigationScrim, index);
       rootContentView.addView(navigationBar, index + 1);
+      if (miniAppsDockButton != null) rootContentView.addView(miniAppsDockButton, index + 2);
       navigationIndex = -1;
       overlayNavigation = null;
       checkNavigationBarLayout();
@@ -1810,6 +1898,7 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
   @Override
   public void destroy () {
     super.destroy();
+    WebAppTabs.removeListener(miniAppsListener);
     tdlib.listeners().removeOptionListener(this);
     context().appUpdater().removeListener(this);
     tdlib.context().global().removeCountersListener(this);
@@ -1828,6 +1917,7 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
       FrameLayoutFix layer = nav.getPersistentBarLayer();
       layer.removeView(navigationScrim);
       layer.removeView(navigationBar);
+      if (miniAppsDockButton != null) layer.removeView(miniAppsDockButton);
       layer.setAlpha(1f);
       layer.setTranslationY(0f);
       layer.setVisibility(View.VISIBLE);
@@ -1839,6 +1929,9 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
     overlayNavigation = null;
     hostNavigation = null;
     tdlib.cache().removeMyUserListener(myUserListener);
+    if (miniAppsDockButton != null) {
+      miniAppsDockButton.performDestroy();
+    }
     if (navigationBar != null) {
       navigationBar.performDestroy();
     }
@@ -1987,6 +2080,29 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
 
   private CancellationSignal suggestionsSignal;
 
+  private boolean showTranscriptionUpgrade () {
+    Settings settings = Settings.instance();
+    if (context.isPasscodeShowing() || !SttManager.isSupported()) return false;
+    if (!settings.needSttMigration() && settings.getSttModelId() == null) return false;
+    SttManager manager = SttManager.instance(); // Imports the selection from older installs.
+    if (manager.getSelectedModel() != null || settings.getSttModelId() == null) return false;
+    SttModel model = SttModel.ALL[0];
+    if (manager.isDownloaded(model)) {
+      manager.setSelectedModel(model);
+      return false;
+    }
+    if (manager.isDownloading(model) || settings.getBoolean(SttManager.UPGRADE_SHOWN, false)) return false;
+    PopupLayout popup = showOptions(Lang.getString(R.string.vg_SttUpgrade),
+      new int[] {R.id.btn_vgSttDownload, R.id.btn_cancel},
+      new String[] {Lang.getString(R.string.vg_SttDownload, model.sizeText()), Lang.getString(R.string.NotNow)},
+      (v, action) -> {
+        if (action == R.id.btn_vgSttDownload) manager.download(model);
+        return true;
+      });
+    if (popup != null) settings.putBoolean(SttManager.UPGRADE_SHOWN, true);
+    return popup != null;
+  }
+
   @Override
   protected void onFocusStateChanged () {
     super.onFocusStateChanged();
@@ -1995,7 +2111,7 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
       suggestionsSignal.cancel();
       suggestionsSignal = null;
     }
-    if (isFocused()) {
+    if (isFocused() && !showTranscriptionUpgrade()) {
       CancellationSignal signal = new CancellationSignal();
       suggestionsSignal = signal;
       tdlib.awaitConnection(() -> {

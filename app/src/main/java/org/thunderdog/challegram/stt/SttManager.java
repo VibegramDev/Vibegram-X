@@ -73,24 +73,31 @@ public final class SttManager {
 
   private static volatile Boolean supported;
 
-  /**
-   * whisper.cpp, sherpa-onnx and ONNX Runtime are shipped for arm64-v8a only: elsewhere the models
-   * would download fine and then fail to load, so the whole feature is hidden.
-   */
+  // Android's ARM translator on an x86 emulator crashes in ORT's static CPU initializer,
+  // before JNI can report an error. Only load sherpa for a native ABI, not a translated one.
+  boolean supportsShort () {
+    if (Build.VERSION.SDK_INT < 21) return false;
+    String path = context.getApplicationInfo().nativeLibraryDir;
+    String first = Build.SUPPORTED_ABIS[0];
+    return path != null && ((first.equals("arm64-v8a") && path.endsWith("/arm64")) ||
+      (first.equals("x86_64") && path.endsWith("/x86_64")));
+  }
+
+  /** Local ASR ships for arm64 and x86_64. */
   public static boolean isSupported () {
     Boolean result = supported;
     if (result == null) {
       boolean ok = false;
       String[] abis = Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP ? Build.SUPPORTED_ABIS : new String[] {Build.CPU_ABI};
       for (String abi : abis) {
-        if ("arm64-v8a".equals(abi)) {
+        if ("arm64-v8a".equals(abi) || "x86_64".equals(abi)) {
           ok = true;
           break;
         }
       }
       // a 32-bit APK split on a 64-bit phone runs as a 32-bit process without the arm64 libraries
       String arch = System.getProperty("os.arch");
-      ok = ok && arch != null && (arch.equals("aarch64") || arch.startsWith("arm64"));
+      ok = ok && arch != null && (arch.equals("aarch64") || arch.startsWith("arm64") || arch.equals("x86_64"));
       supported = result = ok;
     }
     return result;
@@ -100,7 +107,7 @@ public final class SttManager {
     final String cacheKey;
     public volatile int state;
     public volatile @Nullable String text;
-    /** Timed phrases of the finished text (sherpa-onnx engines only), shown inside a playing round video. */
+    /** Timed phrases of the finished text, shown inside a playing round video. */
     public volatile @Nullable SttSubtitles subtitles;
     public volatile @Nullable String error;
     public boolean expanded;
@@ -109,8 +116,7 @@ public final class SttManager {
     /**
      * Incremented by every start and every cancel. A run works for the generation it was started with:
      * once that changes, the run was cancelled and must not touch the visible state any more.
-     * Neither engine can stop instantly (sherpa-onnx finishes the current chunk, whisper.cpp the current
-     * graph computation), so the UI is reset right at the tap and the late result is thrown away.
+     * Native calls finish synchronously; late results are discarded.
      */
     volatile int generation;
     // Progress estimate between engine callbacks, from the speed of the audio processed so far.
@@ -135,7 +141,7 @@ public final class SttManager {
 
     /**
      * Progress 0..1 shown to the user; -1 while queued.
-     * The engine reports real progress in steps (whisper.cpp: by decoded text position, Parakeet: by chunk),
+     * TinyASR reports progress in steps;
      * between the steps it is estimated from time: by the speed measured in this run once there is some progress,
      * before that by the speed of previous messages on this device (or a default for the model).
      * Never goes back and stays below 99% until the engine is done.
@@ -225,8 +231,10 @@ public final class SttManager {
   private volatile @Nullable SttEngine engine;
   /** Bumped after every recognition run; an unload scheduled after an older run is skipped. Recognition thread only. */
   private long engineUseCount;
-  /** The model is unloaded after this much idle time: Parakeet takes over 2 GB of RAM while loaded. */
+  /** The model is unloaded after this much idle time. */
   private static final long ENGINE_IDLE_UNLOAD_MS = 60_000;
+  public static final String UPGRADE_SHOWN = "vg_stt_upgrade_shown";
+  private static final String BUNDLE_PAUSED = "vg_stt_bundle_paused";
   private @Nullable String engineModelId;
   private final Object transcriptionLock = new Object();
   // Guarded by transcriptionLock. Includes the model identity via the Transcription object.
@@ -238,10 +246,9 @@ public final class SttManager {
     migrateSettings(context);
     String selectedId = Settings.instance().getSttModelId();
     selectedModel = SttModel.find(selectedId);
-    if (selectedId != null && selectedModel == null) {
-      Settings.instance().setSttModelId(null);
-    }
-    downloadExecutor.submit(this::deleteRemovedModels);
+    // Keep an obsolete selection as a migration marker, not as a usable engine.
+    downloadExecutor.submit(() -> deleteRemovedModels(selectedId));
+    if (selectedModel != null) UI.post(this::ensureSelectedBundle);
     context.registerComponentCallbacks(new ComponentCallbacks2() {
       @Override
       public void onTrimMemory (int level) {
@@ -263,11 +270,15 @@ public final class SttManager {
   /** The selected model and the measured speeds used to live in their own SharedPreferences. */
   private static void migrateSettings (Context context) {
     Settings settings = Settings.instance();
-    if (!settings.needSttMigration()) {
-      return;
-    }
     try {
       SharedPreferences old = context.getSharedPreferences("vg_stt", Context.MODE_PRIVATE);
+      if (old.contains("bundle_paused")) {
+        settings.putBoolean(BUNDLE_PAUSED, old.getBoolean("bundle_paused", false));
+        old.edit().remove("bundle_paused").apply();
+      }
+      if (!settings.needSttMigration()) {
+        return;
+      }
       Map<String, ?> all = old.getAll();
       if (!all.isEmpty()) {
         for (Map.Entry<String, ?> entry : all.entrySet()) {
@@ -288,17 +299,20 @@ public final class SttManager {
   }
 
   /** Frees the space taken by models that are no longer in the catalog. */
-  private void deleteRemovedModels () {
+  private void deleteRemovedModels (@Nullable String preservedId) {
     File[] dirs = getModelsDir().listFiles();
     if (dirs == null) {
       return;
     }
     for (File dir : dirs) {
-      if (dir.isDirectory() && !dir.getName().equals("transcripts") && SttModel.find(dir.getName()) == null) {
+      if (dir.isDirectory() && !dir.getName().equals(preservedId) && !dir.getName().equals("transcripts") && SttModel.find(dir.getName()) == null) {
         Log.i("STT: deleting removed model %s", dir.getName());
         deleteRecursive(dir);
       }
     }
+    File tiny = getModelDir(SttModel.ALL[0]);
+    deleteRecursive(new File(tiny, "tinylid.bin.gz"));
+    deleteRecursive(new File(tiny, "tinylid.bin.gz.part"));
     // Transcriptions are no longer saved: remove the files saved by older builds.
     deleteRecursive(new File(getModelsDir(), "transcripts"));
   }
@@ -313,19 +327,41 @@ public final class SttManager {
     return new File(getModelsDir(), model.id);
   }
 
-  /** All files of the model are on disk. Cached: safe to call while drawing. */
+  // Only a previously selected installation is upgraded automatically. Do not start a new
+  // install on app launch, or restart an update the user deliberately stopped.
+  private void ensureSelectedBundle () {
+    SttModel model = getSelectedModel();
+    if (model != null && !isDownloaded(model) && canRecognize(model) && !isDownloading(model) &&
+        !Settings.instance().getBoolean(BUNDLE_PAUSED, false)) {
+      download(model);
+    }
+  }
+
+  // An existing installation can still transcribe offline while its bundle is being updated.
+  private volatile Boolean coreReady;
+
+  private boolean canRecognize (SttModel model) {
+    if (isDownloaded(model)) return true;
+    if (model != getSelectedModel()) return false;
+    Boolean ready = coreReady;
+    if (ready == null) coreReady = ready = checkDownloaded(model, false);
+    return ready;
+  }
+
+  /** The complete TinyASR + Vosk bundle is on disk. Cached: safe to call while drawing. */
   public boolean isDownloaded (SttModel model) {
     Boolean cached = downloadedCache.get(model.id);
     if (cached == null) {
-      cached = checkDownloaded(model);
+      cached = checkDownloaded(model, true);
       downloadedCache.put(model.id, cached);
     }
     return cached;
   }
 
-  private boolean checkDownloaded (SttModel model) {
+  private boolean checkDownloaded (SttModel model, boolean includeShort) {
     File dir = getModelDir(model);
     for (SttModel.FileSpec file : model.files) {
+      if (!includeShort && file.name.startsWith("vosk-small-ru/")) continue;
       File f = new File(dir, file.name);
       if (!f.exists() || f.length() != file.size) {
         return false;
@@ -349,8 +385,19 @@ public final class SttManager {
   }
 
   private void invalidateFileState (SttModel model) {
+    coreReady = null;
     downloadedCache.remove(model.id);
     partialCache.remove(model.id);
+  }
+
+  void onBundleDamaged () {
+    UI.post(() -> {
+      SttModel model = SttModel.ALL[0];
+      if (!pendingDeletes.contains(model.id) && !deletingModels.contains(model.id)) {
+        invalidateFileState(model);
+        notifyModel(model);
+      }
+    });
   }
 
   public boolean isDownloading (SttModel model) {
@@ -373,8 +420,10 @@ public final class SttManager {
 
   public void setSelectedModel (@Nullable SttModel model) {
     SttModel old = getSelectedModel();
+    boolean replacingLegacy = old == null && model != null && Settings.instance().getSttModelId() != null;
     selectedModel = model;
     Settings.instance().setSttModelId(model != null ? model.id : null);
+    if (replacingLegacy) downloadExecutor.submit(() -> deleteRemovedModels(null));
     if (old != null) {
       notifyModel(old);
     }
@@ -385,6 +434,28 @@ public final class SttManager {
     transcriptionResults.clear();
     // Transcriptions are kept per model: let visible messages switch to the new model's state.
     notifyTranscription(null);
+  }
+
+  /** UI thread: cancel old-language results before changing the setting; never release a running native handle. */
+  public void setTinyAsrLanguage (int mode) {
+    if (mode == Settings.instance().getSttTinyLanguage()) {
+      return;
+    }
+    SttModel model = getSelectedModel();
+    if (model != null) {
+      String suffix = "@" + model.id;
+      for (String cacheKey : new ArrayList<>(activeTranscriptions.keySet())) {
+        if (cacheKey.endsWith(suffix)) {
+          cancelTranscription(cacheKey.substring(0, cacheKey.length() - suffix.length()));
+        }
+      }
+    }
+    Settings.instance().setSttTinyLanguage(mode);
+    transcriptionResults.clear();
+    notifyTranscription(null);
+    if (model != null) {
+      notifyModel(model);
+    }
   }
 
   // Listeners
@@ -460,6 +531,7 @@ public final class SttManager {
       return;
     }
     downloadProgress.put(model.id, 0f);
+    Settings.instance().putBoolean(BUNDLE_PAUSED, false);
     final DownloadTask task = new DownloadTask(model);
     downloadExecutor.execute(() -> {
       boolean ok = false;
@@ -496,10 +568,15 @@ public final class SttManager {
     if (wasActive) {
       downloadProgress.remove(model.id);
     }
-    if (success && wasActive && getSelectedModel() == null) {
+    if (success && wasActive && !task.cancelled && isDownloaded(model) && getSelectedModel() == null) {
       setSelectedModel(model);
     }
+    // Completing a bundle for the same selection must not discard open transcripts.
     if (!success && wasActive && !task.cancelled) {
+      Settings settings = Settings.instance();
+      if (getSelectedModel() == null && settings.getSttModelId() != null) {
+        settings.putBoolean(UPGRADE_SHOWN, false);
+      }
       if (missingSpace > 0) {
         UI.showToast(Lang.getString(R.string.vg_SttNoSpace, Strings.buildSize(missingSpace)), android.widget.Toast.LENGTH_LONG);
       } else {
@@ -523,6 +600,9 @@ public final class SttManager {
     if (task != null) {
       // Not Future.cancel(): a task cancelled before it starts would never report back, and the model
       // would stay "stopping" forever. The task checks the flag between buffers and finishes on its own.
+      if (model == getSelectedModel()) {
+        Settings.instance().putBoolean(BUNDLE_PAUSED, true);
+      }
       task.cancelled = true;
       stoppingDownloads.put(model.id, task);
       partialCache.remove(model.id);
@@ -534,6 +614,7 @@ public final class SttManager {
   /** Deletes the model, or the files left by a stopped download. */
   public void delete (SttModel model) {
     cancelDownload(model);
+    coreReady = false;
     downloadedCache.put(model.id, false);
     partialCache.put(model.id, false);
     if (getSelectedModel() == model) {
@@ -724,7 +805,7 @@ public final class SttManager {
     }
   }
 
-  private static String sha256 (File file) throws IOException {
+  static String sha256 (File file) throws IOException {
     try (InputStream in = new FileInputStream(file)) {
       MessageDigest digest = MessageDigest.getInstance("SHA-256");
       byte[] buffer = new byte[256 * 1024];
@@ -829,7 +910,7 @@ public final class SttManager {
    */
   public boolean transcribe (Tdlib tdlib, TdApi.File file, String key, int maxSeconds, @Nullable Runnable onDone) {
     final SttModel model = getSelectedModel();
-    if (model == null || !isDownloaded(model)) {
+    if (model == null || !canRecognize(model)) {
       return false;
     }
     final String cacheKey = fullKey(key, model);
@@ -894,7 +975,7 @@ public final class SttManager {
     notifyTranscription(key);
     try {
       long startTime = SystemClock.uptimeMillis();
-      float[] samples = AudioDecoder.decode(path, maxSeconds, () -> t.generation != generation);
+      AudioDecoder.FloatArray samples = AudioDecoder.decode(path, maxSeconds, () -> t.generation != generation);
       long decodeTime = SystemClock.uptimeMillis();
       if (t.generation != generation) {
         throw new IOException("Cancelled");
@@ -913,10 +994,10 @@ public final class SttManager {
       // until the first chunk is done, estimate the progress from the speed of previous messages
       float knownSpeed = Settings.instance().getSttSpeed(model.id);
       if (knownSpeed <= 0) {
-        knownSpeed = defaultSpeed(model);
+        knownSpeed = 150f; // Initial ms per second of audio until the first measurement.
       }
-      t.estimatedTotalMs = (long) (knownSpeed * samples.length / (float) AudioDecoder.SAMPLE_RATE);
-      String text = engine.transcribe(samples, new SttEngine.Listener() {
+      t.estimatedTotalMs = (long) (knownSpeed * samples.size() / (float) AudioDecoder.SAMPLE_RATE);
+      String text = engine.transcribe(samples.data(), samples.size(), new SttEngine.Listener() {
         @Override
         public void onProgress (float progress) {
           if (t.generation != generation) {
@@ -939,7 +1020,7 @@ public final class SttManager {
         }
       }).replaceAll("\\s+", " ").trim();
       long end = SystemClock.uptimeMillis();
-      float audioSeconds = samples.length / (float) AudioDecoder.SAMPLE_RATE;
+      float audioSeconds = samples.size() / (float) AudioDecoder.SAMPLE_RATE;
       long recognitionMs = end - t.runStartTime;
       Log.i(Log.TAG_VOICE, "STT: %s: %.1fs audio, decode %dms, load %dms, recognition %dms", model.id, audioSeconds, decodeTime - startTime, t.runStartTime - decodeTime, recognitionMs);
       if (audioSeconds >= 3f) {
@@ -998,13 +1079,13 @@ public final class SttManager {
       return false;
     }
     SttModel model = getSelectedModel();
-    return model != null && isDownloaded(model);
+    return model != null && canRecognize(model);
   }
 
   /** Loads the model while the user is still speaking, so recognition starts right after the recording. */
   public void prepareDictation () {
     final SttModel model = getSelectedModel();
-    if (model == null || !isDownloaded(model)) {
+    if (model == null || !canRecognize(model)) {
       return;
     }
     submitRecognitionTask(true, () -> {
@@ -1025,7 +1106,7 @@ public final class SttManager {
    */
   public boolean transcribeSamples (final float[] samples, final DictationCallback callback) {
     final SttModel model = getSelectedModel();
-    if (model == null || !isDownloaded(model)) {
+    if (model == null || !canRecognize(model)) {
       return false;
     }
     submitRecognitionTask(true, () -> {
@@ -1086,20 +1167,6 @@ public final class SttManager {
         engineModelId = null;
       }
     }
-  }
-
-  /**
-   * Milliseconds of recognition per second of audio on a mid-range phone, used for the progress estimate
-   * until this device has transcribed a message with the model (then the measured speed is used).
-   */
-  private static float defaultSpeed (SttModel model) {
-    switch (model.id) {
-      case "futo_74": return 120f;
-      case "futo_244": return 400f;
-      case "parakeet_ultra": return 150f;
-      case "gigaam_v3_e2e": return 60f;
-    }
-    return 500f;
   }
 
   /** Stops a running or queued transcription. UI thread. */

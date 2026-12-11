@@ -14,11 +14,9 @@
   <item type="id" name="btn_vgSttDelete" />
 
   <string name="vg_SttTitle">Transcription &amp; dictation</string>
-  <string name="vg_SttDescription">These models transcribe voice and video messages and recognize your speech in dictation mode of the record button. Everything runs on this device, nothing is sent anywhere. Stars show the recognition quality of the models.</string>
-  <string name="vg_SttLangWhisper">99 languages</string>
-  <string name="vg_SttLangGigaAm">Russian only</string>
-  <string name="vg_SttLangParakeet">25 languages</string>
+  <string name="vg_SttDescription">Voice messages, video messages and dictation are transcribed on this device. TinyASR and Vosk download together.</string>
   <string name="vg_SttDownloadingProgress">downloading %1$s</string>
+  <string name="vg_SttUpgrade">Transcription and dictation now require TinyASR. The previous model will be removed after the download.</string>
   <string name="vg_SttDownload">Download · %1$s</string>
   <string name="vg_SttCancelDownload">Cancel download</string>
   <string name="vg_SttDelete">Delete model · %1$s</string>
@@ -31,11 +29,19 @@
   <string name="vg_SttFailed">Couldn\'t transcribe this message</string>
   <string name="vg_SttEmpty">No speech recognized</string>
   <string name="vg_SttNoSpace">Not enough space for the model: free up %1$s more.</string>
-  <string name="vg_SttRussianHeader">Best for Russian</string>
-  <string name="vg_SttMultilingualHeader">Multilingual</string>
   <string name="vg_SttQueued">Queued…</string>
   <string name="vg_SttProgress">Transcribing… %1$d%%</string>
   <string name="vg_SttPreparing">Preparing…</string>
   <string name="vg_SttVideoTooLong">Only videos up to 5 minutes can be transcribed</string>
   <string name="vg_SttCopy">Copy transcription</string>
+  <string name="vg_SttLangTinyAsr">RU, EN, UK</string>
+  <item type="id" name="btn_vgSttTinyLanguages" />
+  <item type="id" name="btn_vgSttTinyRu" />
+  <item type="id" name="btn_vgSttTinyEn" />
+  <item type="id" name="btn_vgSttTinyUk" />
+  <string name="vg_SttTinyLanguages">Recognition language</string>
+  <string name="vg_SttTinyLangRu">Russian</string>
+  <string name="vg_SttTinyLangEn">English</string>
+  <string name="vg_SttTinyLangUk">Ukrainian</string>
+  <string name="vg_SttResume">Tap to resume download</string>
 </resources>

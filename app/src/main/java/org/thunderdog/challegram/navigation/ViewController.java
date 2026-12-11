@@ -1246,10 +1246,15 @@ public abstract class ViewController<T> implements Future<View>, ThemeChangeList
 
   /**
    * The screen fades its content into the surface under a floating container at its bottom (message composer, dock),
-   * down to the bottom edge: the strip of mini app tabs below that container then draws only its shadow.
+   * down to the bottom edge.
    */
   public boolean hasBottomScrim () {
     return false;
+  }
+
+  /** The dock of the screen: the button of minimized mini apps stands next to it, none without. */
+  public @Nullable View getMiniAppsDock () {
+    return null;
   }
 
   protected void onBottomInsetChanged (int extraBottomInset, int extraBottomInsetWithoutIme, boolean isImeInset) {

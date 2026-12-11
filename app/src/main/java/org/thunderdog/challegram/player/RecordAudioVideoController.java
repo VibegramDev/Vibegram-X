@@ -656,7 +656,8 @@ public class RecordAudioVideoController implements
       this.sendButton.setLayoutParams(FrameLayoutFix.newParams(Screen.dp(55f), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.RIGHT));
       this.inputOverlayView.addView(sendButton);
 
-      this.videoTimelineView = new VideoTimelineView(context) {
+      // Resuming recording appends compressed tracks, so the first part starts at a keyframe.
+      this.videoTimelineView = new VideoTimelineView(context, false) {
         @Override
         public boolean onTouchEvent (MotionEvent event) {
           return editFactor > 0f && Views.isValid(this) && super.onTouchEvent(event);

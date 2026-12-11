@@ -22,4 +22,14 @@ public final class TabletLayoutPolicy {
     }
     return Math.max(chatListWidth, Math.min(chatListWidth + railWidth, width - Math.round(360f * density)));
   }
+
+  /** Keep a fixed-size navigation group visible without taking the detail pane below 360dp. */
+  public static int masterWidth (int width, float density, int chatListWidth, int railWidth, int minimumWidth) {
+    int preferredWidth = masterWidth(width, density, chatListWidth, railWidth);
+    if (preferredWidth <= 0 || minimumWidth > width - Math.round(360f * density)) {
+      // A single pane is preferable to a split with clipped navigation.
+      return 0;
+    }
+    return Math.max(preferredWidth, minimumWidth);
+  }
 }

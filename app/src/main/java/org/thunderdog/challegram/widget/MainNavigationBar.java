@@ -351,6 +351,11 @@ public class MainNavigationBar extends FrameLayoutFix implements Destroyable {
   }
 
 
+  /** Shared with Mini App buttons so bot and profile avatars have identical bounds. */
+  public static int getAvatarSize () {
+    return Screen.dp(AVATAR_SIZE);
+  }
+
   public static int getBarHeight () {
     return Screen.dp(BAR_HEIGHT);
   }
@@ -385,6 +390,11 @@ public class MainNavigationBar extends FrameLayoutFix implements Destroyable {
   /** Bottom margin of the floating bar and the composer: same as the side margins in any navigation mode (owner). */
   public static int getBarBottomMargin () {
     return getBarMargin();
+  }
+
+  /** Gap between the dock and the button of minimized mini apps at its end. */
+  public static int getDockButtonGap () {
+    return Screen.dp(8f);
   }
 
   /** Full corner radius: half of the bar height (pill), concentric with the vertically centered indicator. */

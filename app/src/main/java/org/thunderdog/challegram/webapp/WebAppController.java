@@ -186,7 +186,7 @@ public class WebAppController extends ViewController<WebAppController.Args> impl
   private static final float STICKY_RANGE = 64f, STICKY_RANGE_LANDSCAPE = 8f;
   private static final float FLING_DOWN_VELOCITY = 650f, FLING_UP_VELOCITY = 700f;
   private static final float LONG_DRAG_DISTANCE = 200f, CONTENT_DRAG_DEAD_ZONE = 60f;
-  private static final long LONG_DRAG_DURATION = 250L, CONTEXT_OPEN_DELAY = 220L;
+  private static final long LONG_DRAG_DURATION = 250L;
   private static final float HEADER_CLOSE_WIDTH = 56f, HEADER_BUTTON_WIDTH = 48f;
   private static final float HEADER_BUTTONS_MARGIN = 4f, HEADER_TITLE_GAP = 12f;
   private static final float PILL_HEIGHT = 30f, PILL_MARGIN = 8f, PILL_BUTTON_WIDTH = 36f;
@@ -249,6 +249,7 @@ public class WebAppController extends ViewController<WebAppController.Args> impl
   private int restingPosition = POSITION_COMPACT;
   private long fullscreenEnteredAt;
   private @Nullable Bitmap tabPreview;
+  private boolean isCapturingTabRestorePreview;
   private @Nullable RunnableData<String> qrCodeListener;
   private @Nullable RunnableBool qrClosedListener;
   private @Nullable ValueCallback<Uri[]> fileChooserCallback;
@@ -647,6 +648,9 @@ public class WebAppController extends ViewController<WebAppController.Args> impl
       targetPosition == POSITION_COMPACT) {
       animatePosition(POSITION_EXPANDED);
     }
+    if (wasKeyboardVisible != isKeyboardVisible() && isFullscreen && isPageLoaded) {
+      sendSafeArea();
+    }
   }
 
   private boolean isKeyboardVisible () {
@@ -655,20 +659,23 @@ public class WebAppController extends ViewController<WebAppController.Args> impl
 
   // Layout
 
-  private int getTabsHeight () {
-    // The strip of other minimized apps stays visible under an open sheet.
-    return WebAppTabs.getStripHeight(tdlib.id());
-  }
-
   private void updatePositions (int width, int height) {
     final int headerHeight = HeaderView.getSize(false);
     final boolean isLandscape = width > height;
-    bottomPadding = Math.max(insets.bottom, insetsWithoutIme.bottom + getTabsHeight());
+    bottomPadding = getPageBottomPadding();
     final int available = height - bottomPadding;
     expandedTop = insets.top + headerHeight - Screen.dp(HANDLE_AREA);
     compactTop = Math.max(expandedTop, isLandscape ? available / 3.5f : available / 5f * 2f);
     fullscreenTop = -Screen.dp(HANDLE_AREA);
     hiddenTop = height + Screen.dp(HANDLE_AREA);
+  }
+
+  /**
+   * In fullscreen the page goes under the navigation bar, as in the official client, and gets its
+   * height as the bottom safe area. The buttons and the keyboard keep the page above them.
+   */
+  private boolean isPageUnderNavigationBar () {
+    return isFullscreen && !isKeyboardVisible() && buttonsView.getTargetHeight() == 0;
   }
 
   private float getPositionTop (int position) {
@@ -689,9 +696,13 @@ public class WebAppController extends ViewController<WebAppController.Args> impl
     return isFullscreen ? 0 : insets.top + HeaderView.getSize(false);
   }
 
+  private int getPageBottomPadding () {
+    return isPageUnderNavigationBar() ? 0 : insets.bottom;
+  }
+
   /** Visible height of the web content above the buttons for the current sheet position. */
   private int getContentHeight () {
-    int bottom = sheetLayout.getMeasuredHeight() - bottomPadding - buttonsView.getTargetHeight();
+    int bottom = sheetLayout.getMeasuredHeight() - getPageBottomPadding() - buttonsView.getTargetHeight();
     return Math.max(0, bottom - Math.round(sheetTop + Screen.dp(HANDLE_AREA)));
   }
 
@@ -781,12 +792,7 @@ public class WebAppController extends ViewController<WebAppController.Args> impl
       return false;
     }
     // Tablet split: the left pane stays usable beside the app in the right pane.
-    if (sheetLayout.isPaneSheet && x < sheetLayout.sheetLeft) {
-      return true;
-    }
-    // Touches on the strip of other minimized apps reach it.
-    return getTabsHeight() > 0 &&
-      y >= sheetLayout.getMeasuredHeight() - insetsWithoutIme.bottom - getTabsHeight();
+    return sheetLayout.isPaneSheet && x < sheetLayout.sheetLeft;
   }
 
   private @Nullable ViewController<?> paneScreen;
@@ -914,6 +920,7 @@ public class WebAppController extends ViewController<WebAppController.Args> impl
     final float iconScale = MathUtils.fromTo(1f, PILL_ICON_SCALE, fullscreen);
     closeButton.setScaleX(iconScale);
     closeButton.setScaleY(iconScale);
+    closeButton.setContainerVisibility(1f - fullscreen);
     minimizeButton.setScaleX(iconScale);
     minimizeButton.setScaleY(iconScale);
     moreButton.setScaleX(iconScale);
@@ -1301,13 +1308,12 @@ public class WebAppController extends ViewController<WebAppController.Args> impl
 
   void sendSafeArea () {
     JSONObject payload = new JSONObject();
-    boolean hasBottomInset = !isKeyboardVisible() && buttonsView.getTargetHeight() == 0;
     try {
       payload.put("left", isFullscreen ? insets.left / Screen.density() : 0);
       payload.put("top", isFullscreen ? insets.top / Screen.density() : 0);
       payload.put("right", isFullscreen ? insets.right / Screen.density() : 0);
       payload.put("bottom",
-        isFullscreen && hasBottomInset ? insetsWithoutIme.bottom / Screen.density() : 0);
+        isPageUnderNavigationBar() ? insetsWithoutIme.bottom / Screen.density() : 0);
     } catch (JSONException ignored) {
       // Constant keys and numbers.
     }
@@ -1814,7 +1820,18 @@ public class WebAppController extends ViewController<WebAppController.Args> impl
   }
 
   void minimize () {
-    if (isMinimized || isClosing || popupLayout == null) {
+    minimize(true);
+  }
+
+  private void minimize (boolean animated) {
+    if (isClosing || popupLayout == null) {
+      return;
+    }
+    if (isMinimized) {
+      if (!animated && popupLayout.getVisibility() == View.VISIBLE) {
+        positionAnimator.cancel();
+        onMinimized();
+      }
       return;
     }
     isMinimized = true;
@@ -1824,7 +1841,13 @@ public class WebAppController extends ViewController<WebAppController.Args> impl
     }
     hideSoftwareKeyboard();
     tabPreview = takePreview();
-    animatePosition(POSITION_HIDDEN);
+    if (animated) {
+      animatePosition(POSITION_HIDDEN);
+    } else {
+      positionAnimator.cancel();
+      targetPosition = POSITION_HIDDEN;
+      onMinimized();
+    }
   }
 
   private void onMinimized () {
@@ -1863,6 +1886,11 @@ public class WebAppController extends ViewController<WebAppController.Args> impl
   // WebAppTab
 
   @Override
+  public long getTabBotUserId () {
+    return getBotUserId();
+  }
+
+  @Override
   public CharSequence getTabTitle () {
     return getBotName();
   }
@@ -1878,11 +1906,70 @@ public class WebAppController extends ViewController<WebAppController.Args> impl
   }
 
   @Override
+  public @Nullable RestorePreview getTabRestorePreview (int width, int height) {
+    if (!isMinimized || isClosing || width <= 0 || height <= 0) {
+      return null;
+    }
+    final int oldPosition = targetPosition;
+    Bitmap bitmap = null;
+    isCapturingTabRestorePreview = true;
+    try {
+      // A minimized GONE sheet may still have the dimensions from before a fold or rotation.
+      targetPosition = isFullscreen ? POSITION_FULLSCREEN : restingPosition;
+      sheetLayout.measure(
+        View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+        View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+      sheetLayout.layout(0, 0, width, height);
+      sheetTop = getPositionTop(targetPosition);
+      applyPosition();
+      headerAnimator.setValue(!isFullscreen, false);
+      updateHeaderAppearance();
+      final int left = sheetLayout.sheetLeft, right = sheetLayout.sheetRight;
+      // Only shown during the transition. Bound the temporary bitmap on large displays.
+      int w = right - left;
+      if (w <= 0) return null;
+      float scale = Math.min(.5f, 1200f / Math.max(w, height));
+      bitmap = Bitmap.createBitmap(Math.max(1, Math.round(w * scale)), Math.max(1, Math.round(height * scale)), Bitmap.Config.ARGB_8888);
+      Canvas canvas = new Canvas(bitmap);
+      canvas.scale((float) bitmap.getWidth() / w, (float) bitmap.getHeight() / height);
+      canvas.translate(-left, 0);
+      sheetLayout.draw(canvas);
+      return new RestorePreview(bitmap, new RectF(left, 0, right, height),
+        sheetLayout.isPaneSheet || isFullscreen ? 0f : DIM_ALPHA / 255f);
+    } catch (Throwable t) {
+      if (bitmap != null) bitmap.recycle();
+      Log.e("Cannot capture the restored mini app sheet", t);
+      return null;
+    } finally {
+      // Preparing the drawing must not resume the app, remove its tab or publish a viewport.
+      targetPosition = oldPosition;
+      sheetTop = getPositionTop(oldPosition);
+      applyPosition();
+      headerAnimator.setValue(false, false);
+      updateHeaderAppearance();
+      isCapturingTabRestorePreview = false;
+    }
+  }
+
+  @Override
   public void restoreFromTab () {
+    restoreFromTab(true);
+  }
+
+  @Override
+  public void restoreFromTab (boolean animated) {
     if (!isMinimized || isClosing) {
       return;
     }
     WebAppTabs.remove(this);
+    // TGX restores a forgotten window at its old depth. Vacate the detail pane first.
+    for (int i = openControllers.size() - 1; i >= 0; i--) {
+      WebAppController other = openControllers.get(i);
+      if (other != this && other.tdlib == tdlib && other.context() == context() &&
+          other.nativeScreen == null && other.sheetLayout != null && other.sheetLayout.isPaneSheet) {
+        other.minimize(false);
+      }
+    }
     isMinimized = false;
     paneScreen = context().navigation() != null ? context().navigation().getCurrentStackItem() : null;
     if (isOrientationLocked) {
@@ -1894,21 +1981,49 @@ public class WebAppController extends ViewController<WebAppController.Args> impl
       webView.onResume();
     }
     bridge.onVisibilityChanged(true);
-    sheetTop = hiddenTop;
-    applyPosition();
-    animatePosition(isFullscreen ? POSITION_FULLSCREEN : restingPosition);
-    final Args args = getArgumentsStrict();
-    if (args.needsContext) {
-      ViewController<?> c = context().navigation().getCurrentStackItem();
-      long botChatId = ChatId.fromUserId(args.botUserId);
-      if (!(c instanceof MessagesController && ((MessagesController) c).getChatId() == botChatId)) {
-        sheetLayout.postDelayed(() -> {
-          if (!isDestroyed() && !isMinimized) {
-            tdlib.ui().openPrivateChat(this, args.botUserId, null);
-          }
-        }, CONTEXT_OPEN_DELAY);
-      }
+    if (animated) {
+      sheetTop = hiddenTop;
+      applyPosition();
+      animatePosition(isFullscreen ? POSITION_FULLSCREEN : restingPosition);
+    } else {
+      positionAnimator.cancel();
+      targetPosition = isFullscreen ? POSITION_FULLSCREEN : restingPosition;
+      sheetTop = fromTop = toTop = getPositionTop(targetPosition);
+      applyPosition();
+      headerAnimator.setValue(!isFullscreen, false);
+      updateHeaderAppearance();
+      onPositionAnimationFinished();
     }
+  }
+
+  @Override
+  public void restoreFromTab (boolean animated, Runnable onReady) {
+    restoreFromTab(animated);
+    if (animated || isMinimized || isClosing || webView == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+      onReady.run();
+      return;
+    }
+    final WebView restoredView = webView;
+    final android.view.ViewTreeObserver observer = restoredView.getViewTreeObserver();
+    observer.addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener() {
+      @Override
+      public boolean onPreDraw () {
+        (observer.isAlive() ? observer : restoredView.getViewTreeObserver()).removeOnPreDrawListener(this);
+        if (isMinimized || isClosing || webView != restoredView) {
+          onReady.run();
+        } else {
+          // Wait until the final layout has reached WebView's asynchronous renderer.
+          restoredView.postVisualStateCallback(0, new WebView.VisualStateCallback() {
+            @Override
+            public void onComplete (long requestId) {
+              onReady.run();
+            }
+          });
+        }
+        return true;
+      }
+    });
+    restoredView.invalidate();
   }
 
   @Override
@@ -2477,7 +2592,9 @@ public class WebAppController extends ViewController<WebAppController.Args> impl
         }
         updateHeaderAppearance();
         applyPosition();
-        sendViewport(false, true);
+        if (!isCapturingTabRestorePreview) {
+          sendViewport(false, true);
+        }
       }
       if (onLaidOut != null) {
         Runnable runnable = onLaidOut;
@@ -2500,11 +2617,10 @@ public class WebAppController extends ViewController<WebAppController.Args> impl
         openFactor = MathUtils.clamp(1f - (sheetTop - compactTop) / (hiddenTop - compactTop));
       }
       final int dimAlpha = (int) (DIM_ALPHA * openFactor * (1f - fullscreen));
-      final int dimBottom = height - (insetsWithoutIme.bottom + getTabsHeight());
       if (dimAlpha > 0) {
         paint.setColor(Color.argb(dimAlpha, 0, 0, 0));
         // Not over the left pane of the tablet split: it stays usable
-        c.drawRect(isPaneSheet ? left : 0, 0, width, dimBottom, paint);
+        c.drawRect(isPaneSheet ? left : 0, 0, width, height - insetsWithoutIme.bottom, paint);
       }
 
       final float radius = M3Sheets.radius() * (1f - header);
@@ -2526,7 +2642,7 @@ public class WebAppController extends ViewController<WebAppController.Args> impl
       }
 
       final int navigationTop = height - bottomPadding;
-      if (openFactor > 0f && getTabsHeight() == 0) {
+      if (openFactor > 0f) {
         paint.setColor(ColorUtils.alphaColor(openFactor, bottomBarColor));
         c.drawRect(isPaneSheet ? left : 0, navigationTop, width, height, paint);
       }

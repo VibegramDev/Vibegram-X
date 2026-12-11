@@ -25,6 +25,7 @@ import android.widget.TextView;
 
 import androidx.annotation.Nullable;
 
+import org.thunderdog.challegram.config.Config;
 import org.thunderdog.challegram.loader.ImageGalleryFile;
 import org.thunderdog.challegram.theme.ColorId;
 import org.thunderdog.challegram.theme.Theme;
@@ -100,7 +101,7 @@ public class VideoControlView extends FrameLayoutFix implements FactorAnimator.T
     FrameLayoutFix.LayoutParams params;
     params = FrameLayoutFix.newParams(ViewGroup.LayoutParams.MATCH_PARENT, Screen.dp(56f), Gravity.BOTTOM);
 
-    timelineView = new VideoTimelineView(getContext());
+    timelineView = new VideoTimelineView(getContext(), Config.MODERN_VIDEO_TRANSCODING_ENABLED);
     timelineView.setShowSlider(true, false);
     timelineView.setColors(ColorId.white, ColorId.black, ColorId.transparentEditor);
     timelineView.setPadding(Screen.dp(54f) + Screen.dp(32f), Screen.dp(6f), Screen.dp(54f), Screen.dp(6f));

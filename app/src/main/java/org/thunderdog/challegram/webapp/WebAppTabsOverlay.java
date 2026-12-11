@@ -53,6 +53,7 @@ import org.thunderdog.challegram.theme.Theme;
 import org.thunderdog.challegram.tool.Fonts;
 import org.thunderdog.challegram.tool.Screen;
 import org.thunderdog.challegram.util.text.Text;
+import org.thunderdog.challegram.widget.MainNavigationBar;
 import org.thunderdog.challegram.widget.PopupLayout;
 
 import java.util.ArrayList;
@@ -79,6 +80,7 @@ public final class WebAppTabsOverlay extends View implements
   private static final int ANIMATOR_OPEN = 0;
   private static final int ANIMATOR_LAYOUT = 1;
   private static final int ANIMATOR_SCROLL = 2;
+  private static final int ANIMATOR_SELECT = 3;
 
   private static final long OPEN_DURATION = 320L;
   private static final long LAYOUT_DURATION = 250L;
@@ -90,13 +92,13 @@ public final class WebAppTabsOverlay extends View implements
 
   private static final int ID_CLOSE_ALL = Integer.MAX_VALUE;
 
-  /** Shows the overlay over the activity of the strip, for the account the strip shows. */
-  static void show (BaseActivity activity, WebAppTabsView strip) {
-    List<WebAppTab> tabs = WebAppTabs.list(strip.getAccountId());
-    if (tabs.size() < 2) {
+  /** Shows the minimized apps as full-size cards sliding up from the bottom edge. */
+  static void show (BaseActivity activity, int accountId, WebAppTabs.Button button) {
+    List<WebAppTab> tabs = WebAppTabs.list(accountId);
+    if (tabs.isEmpty()) {
       return;
     }
-    WebAppTabsOverlay overlay = new WebAppTabsOverlay(activity, strip, tabs);
+    WebAppTabsOverlay overlay = new WebAppTabsOverlay(activity, accountId, button, tabs);
     PopupLayout popup = new PopupLayout(activity);
     overlay.popup = popup;
     popup.setIgnoreBottom(true);
@@ -115,6 +117,7 @@ public final class WebAppTabsOverlay extends View implements
     final @Nullable Bitmap preview;
     final FactorAnimator dismissAnimator;
     final RectF bounds = new RectF();
+    final RectF exitFrom = new RectF();
     @Nullable Text title;
     float fromIndex, toIndex;
     float dismiss, dismissFrom, dismissTo;
@@ -163,7 +166,6 @@ public final class WebAppTabsOverlay extends View implements
   }
 
   private final BaseActivity activity;
-  private final WebAppTabsView strip;
   private final int accountId;
   private @Nullable PopupLayout popup;
 
@@ -171,6 +173,12 @@ public final class WebAppTabsOverlay extends View implements
   private final FactorAnimator openAnimator;
   private final FactorAnimator layoutAnimator;
   private final FactorAnimator scrollAnimator;
+  private final FactorAnimator selectionAnimator;
+  private @Nullable Card selectedCard;
+  private final RectF selectionFrom = new RectF();
+  private final RectF selectionTo = new RectF();
+  private @Nullable WebAppTab.RestorePreview selectionPreview;
+  private float closeFromFactor;
   private final OverScroller scroller;
   private final int touchSlop, minimumVelocity, maximumVelocity;
 
@@ -188,22 +196,22 @@ public final class WebAppTabsOverlay extends View implements
   private final float[] destination = new float[8];
   private final Path clipPath = new Path();
   private final RectF rect = new RectF();
-  private final RectF stripRect = new RectF();
   private final RectF buttonRect = new RectF();
-  private final int[] stripLocation = new int[2];
-  private final int[] location = new int[2];
-  private int stripOffsetX, stripOffsetY;
 
   private float fromCount, toCount;
   private float offset;
   private float scrollFrom, scrollTo;
-  private boolean isClosing, fadeOnClose;
+  private boolean isClosing;
 
-  WebAppTabsOverlay (BaseActivity activity, WebAppTabsView strip, List<WebAppTab> tabs) {
+  WebAppTabsOverlay (
+    BaseActivity activity,
+    int accountId,
+    WebAppTabs.Button button,
+    List<WebAppTab> tabs
+  ) {
     super(activity);
     this.activity = activity;
-    this.strip = strip;
-    this.accountId = strip.getAccountId();
+    this.accountId = accountId;
     this.cards = new ArrayList<>(tabs.size());
     for (int i = 0; i < tabs.size(); i++) {
       cards.add(new Card(tabs.get(i), i));
@@ -230,6 +238,8 @@ public final class WebAppTabsOverlay extends View implements
       AnimatorUtils.DECELERATE_INTERPOLATOR,
       LAYOUT_DURATION
     );
+    this.selectionAnimator = new FactorAnimator(ANIMATOR_SELECT, this,
+      AnimatorUtils.DECELERATE_INTERPOLATOR, 220L);
     this.scroller = new OverScroller(activity);
     ViewConfiguration configuration = ViewConfiguration.get(activity);
     this.touchSlop = configuration.getScaledTouchSlop();
@@ -264,18 +274,18 @@ public final class WebAppTabsOverlay extends View implements
 
   @Override
   public void launchShowAnimation (PopupLayout popup) {
-    strip.getLocationInWindow(stripLocation);
-    getLocationInWindow(location);
-    stripOffsetX = stripLocation[0] - location[0];
-    stripOffsetY = stripLocation[1] - location[1];
-    strip.setCardsHidden(true);
     WebAppTabs.addListener(this);
     openAnimator.animateTo(1f);
   }
 
   @Override
   public boolean launchHideAnimation (PopupLayout popup, FactorAnimator originalAnimator) {
+    if (selectedCard != null) {
+      closeFromFactor = openAnimator.getFactor();
+      for (Card card : cards) card.exitFrom.set(card.bounds);
+    }
     isClosing = true;
+    selectionAnimator.cancel();
     stopScrolling();
     openAnimator.animateTo(0f);
     return true;
@@ -284,12 +294,19 @@ public final class WebAppTabsOverlay extends View implements
   @Override
   public void onPopupDismiss (PopupLayout popup) {
     WebAppTabs.removeListener(this);
-    strip.setCardsHidden(false);
+    if (selectionPreview != null) {
+      selectionPreview.bitmap.recycle();
+      selectionPreview = null;
+    }
+    openAnimator.cancel();
+    layoutAnimator.cancel();
+    selectionAnimator.cancel();
+    for (Card card : cards) card.dismissAnimator.cancel();
+    stopScrolling();
   }
 
-  private void close (boolean fade) {
+  private void close () {
     if (popup != null && !isClosing) {
-      fadeOnClose = fade;
       popup.hideWindow(true);
     }
   }
@@ -315,7 +332,7 @@ public final class WebAppTabsOverlay extends View implements
       }
     }
     if (remaining == 0) {
-      close(true);
+      close();
     }
     accessibilityHelper.invalidateRoot();
   }
@@ -346,7 +363,7 @@ public final class WebAppTabsOverlay extends View implements
     layoutAnimator.animateTo(1f);
     accessibilityHelper.invalidateRoot();
     if (cards.isEmpty()) {
-      close(true);
+      close();
     } else {
       animateScroll(MathUtils.clamp(offset, getScrollMin(toCount), getScrollMax(toCount)));
     }
@@ -354,15 +371,25 @@ public final class WebAppTabsOverlay extends View implements
 
   private void closeAll () {
     List<WebAppTab> tabs = new ArrayList<>(WebAppTabs.list(accountId));
-    close(true);
+    close();
     for (int i = 0; i < tabs.size(); i++) {
       tabs.get(i).closeFromTab(true);
     }
   }
 
   private void restore (Card card) {
-    close(true);
-    card.tab.restoreFromTab();
+    if (isClosing || selectedCard != null || card.removed || !WebAppTabs.contains(card.tab)) return;
+    stopScrolling();
+    layoutAnimator.cancel();
+    selectedCard = card;
+    selectionFrom.set(card.bounds);
+    selectionPreview = card.tab.getTabRestorePreview(getWidth(), getHeight());
+    if (selectionPreview != null) {
+      selectionTo.set(selectionPreview.bounds);
+    } else {
+      selectionTo.set(0, 0, getWidth(), getHeight());
+    }
+    selectionAnimator.animateTo(1f);
   }
 
   // Scrolling, in cards
@@ -414,6 +441,32 @@ public final class WebAppTabsOverlay extends View implements
   @Override
   public void onFactorChangeFinished (int id, float finalFactor, FactorAnimator callee) {
     accessibilityHelper.invalidateRoot();
+    if (id == ANIMATOR_SELECT && finalFactor == 1f && selectedCard != null && !isClosing) {
+      WebAppTab tab = selectedCard.tab;
+      isClosing = true;
+      // Account termination or a memory trim may have removed the tab during the transition.
+      WebAppTabs.removeListener(this);
+      Runnable finishRestore = new Runnable() {
+        private boolean finished;
+
+        @Override
+        public void run () {
+          if (finished) return;
+          finished = true;
+          removeCallbacks(this);
+          if (popup != null) popup.hideWindow(false);
+        }
+      };
+      // Cover WebView's first GPU commit with the final snapshot, not an empty page.
+      // A broken renderer must not leave the overview intercepting input indefinitely.
+      postDelayed(finishRestore, 1000L);
+      if (WebAppTabs.contains(tab)) {
+        tab.restoreFromTab(false, finishRestore);
+      } else {
+        finishRestore.run();
+      }
+      return;
+    }
     if (id != ANIMATOR_OPEN || popup == null) {
       return;
     }
@@ -431,7 +484,8 @@ public final class WebAppTabsOverlay extends View implements
   }
 
   private float getPaddingBottomOffset () {
-    return WebAppTabs.getStripHeight(true) + activity.getRootView().getSystemInsetsWithoutIme().bottom;
+    return MainNavigationBar.getBarTotalHeight() +
+      activity.getRootView().getSystemInsetsWithoutIme().bottom;
   }
 
   private float getCardWidth () {
@@ -460,7 +514,9 @@ public final class WebAppTabsOverlay extends View implements
     }
     final float width = getWidth();
     final float height = getHeight();
-    c.drawColor(ColorUtils.alphaColor(.6f * open, Color.BLACK));
+    float dimAmount = selectionPreview != null ?
+      MathUtils.fromTo(.6f, selectionPreview.dimAmount, selectionAnimator.getFactor()) : .6f;
+    c.drawColor(ColorUtils.alphaColor(dimAmount * open, Color.BLACK));
 
     final float layoutFactor = layoutAnimator.getFactor();
     final float count = MathUtils.fromTo(fromCount, toCount, layoutFactor);
@@ -471,17 +527,18 @@ public final class WebAppTabsOverlay extends View implements
     final float cardHeight = height * .75f;
     final float centerX = width / 2f;
     final float stackBottom = height - getPaddingBottomOffset() - cardHeight * .26f;
-    final boolean fade = isClosing && fadeOnClose;
-    // Pulling the stack down past its start folds the cards back towards the strip
+    final float selection = selectionAnimator.getFactor();
+    // Pulling past the stack's start follows the same bottom-edge exit, never the button.
     final float pull = window > 0f ?
       MathUtils.clamp((scrollMin - offset) / (window * .15f) * .2f) :
       0f;
-    final float expand = fade ? 1f : open * (1f - pull);
-    final float alpha = fade ? open : 1f;
-    final int stripCardColor = WebAppTabsView.getCardColor();
+    final float reveal = open * (1f - pull);
+    final float alpha = 1f;
 
-    for (int i = cards.size() - 1; i >= 0; i--) {
-      Card card = cards.get(i);
+    // Draw the selected card last, above every card moving out of the way.
+    for (int i = cards.size() - 1; i >= (selectedCard != null ? -1 : 0); i--) {
+      Card card = i < 0 ? selectedCard : cards.get(i);
+      if (i >= 0 && card == selectedCard) continue;
       card.bounds.setEmpty();
       if (window <= 0f) {
         continue;
@@ -492,15 +549,22 @@ public final class WebAppTabsOverlay extends View implements
       float top = paddingTop + Screen.dp(6f) * Math.min(5f, position);
       float y = top + (stackBottom - top) * scroll;
       rect.set(centerX - cardWidth / 2f, y, centerX + cardWidth / 2f, y + cardHeight);
-      if (expand < 1f) {
-        strip.getCardBounds(stripRect, Math.round(index));
-        stripRect.offset(stripOffsetX, stripOffsetY);
-        rect.set(
-          MathUtils.fromTo(stripRect.left, rect.left, expand),
-          MathUtils.fromTo(stripRect.top, rect.top, expand),
-          MathUtils.fromTo(stripRect.right, rect.right, expand),
-          MathUtils.fromTo(stripRect.bottom, rect.bottom, expand)
-        );
+      float bottom = height + Screen.dp(24f);
+      rect.offsetTo(rect.left, WebAppTabMotion.slideTop(y, bottom, reveal));
+      if (isClosing && selectedCard != null && closeFromFactor > 0f) {
+        rect.set(card.exitFrom);
+        float remaining = closeFromFactor > 0f ? open / closeFromFactor : 0f;
+        rect.offsetTo(rect.left, WebAppTabMotion.slideTop(card.exitFrom.top, bottom, remaining));
+      } else if (selectedCard != null) {
+        if (card == selectedCard) {
+          rect.set(
+            WebAppTabMotion.expandEdge(selectionFrom.left, selectionTo.left, selection),
+            WebAppTabMotion.expandEdge(selectionFrom.top, selectionTo.top, selection),
+            WebAppTabMotion.expandEdge(selectionFrom.right, selectionTo.right, selection),
+            WebAppTabMotion.expandEdge(selectionFrom.bottom, selectionTo.bottom, selection));
+        } else {
+          rect.offsetTo(rect.left, WebAppTabMotion.slideTop(rect.top, bottom, 1f - selection));
+        }
       }
       if (rect.top > height || rect.bottom < 0f) {
         continue;
@@ -511,14 +575,15 @@ public final class WebAppTabsOverlay extends View implements
       if (cardAlpha <= 0f) {
         continue;
       }
-      drawCard(c, card, expand, cardAlpha, stripCardColor);
+      drawCard(c, card, card == selectedCard ? 1f - selection : 1f, cardAlpha);
     }
 
-    drawCloseAllButton(c, width, paddingTop, alpha * open);
+    drawCloseAllButton(c, width, paddingTop, open * (1f - selection));
   }
 
-  private void drawCard (Canvas c, Card card, float expand, float alpha, int stripCardColor) {
-    final float radius = Screen.dp(WebAppTabsView.CARD_RADIUS);
+  private void drawCard (Canvas c, Card card, float expand, float alpha) {
+    final float radius = Screen.dp(WebAppTabsView.CARD_RADIUS) *
+      (card == selectedCard ? 1f - selectionAnimator.getFactor() : 1f);
     final float headerHeight = Screen.dp(HEADER_HEIGHT);
     final int saveCount = c.save();
 
@@ -553,6 +618,18 @@ public final class WebAppTabsOverlay extends View implements
     clipPath.addRoundRect(rect, radius, radius, Path.Direction.CW);
     final int clipSaveCount = ViewSupport.clipPath(c, clipPath);
 
+    final float replacement = card == selectedCard && selectionPreview != null ?
+      selectionAnimator.getFactor() : 0f;
+    if (replacement > 0f) {
+      // Keep the destination page opaque; fading both images exposes the screen behind them.
+      bitmapPaint.setAlpha((int) (255f * alpha));
+      c.drawBitmap(selectionPreview.bitmap, null, rect, bitmapPaint);
+    }
+    // Fade the old card as one image, not its background and WebView independently.
+    // Otherwise the fading background lightens an otherwise unchanged opaque page.
+    final int previewLayer = replacement > 0f ?
+      c.saveLayerAlpha(rect, (int) (255f * (1f - replacement)), Canvas.ALL_SAVE_FLAG) : c.save();
+
     // The header is stretched as much as the perspective squeezes it
     final float headerScale = MathUtils.fromTo(1f, 1.3f, expand);
     fillPaint.setColor(ColorUtils.alphaColor(alpha, Theme.fillingColor() | 0xff000000));
@@ -562,18 +639,19 @@ public final class WebAppTabsOverlay extends View implements
       c.translate(rect.left, rect.top + headerHeight * headerScale);
       float scale = rect.width() / card.preview.getWidth();
       c.scale(scale, scale * MathUtils.fromTo(1f, 1.25f, expand));
-      bitmapPaint.setAlpha((int) (255f * alpha * expand));
+      bitmapPaint.setAlpha((int) (255f * alpha));
       c.drawBitmap(card.preview, 0, 0, bitmapPaint);
       c.restoreToCount(previewSaveCount);
     }
 
     c.scale(1f, headerScale, rect.centerX(), rect.top);
-    final int headerColor = ColorUtils.fromToArgb(stripCardColor, card.tabColor, expand);
+    final int headerColor = card.tabColor;
     fillPaint.setColor(ColorUtils.alphaColor(alpha, headerColor));
     c.drawRect(rect.left, rect.top, rect.right, rect.top + headerHeight, fillPaint);
 
     final float centerY = rect.top + headerHeight / 2f;
     header.draw(c, rect, centerY, card.title, M3.contrast(headerColor), alpha, alpha * (1f - expand));
+    c.restoreToCount(previewLayer);
     ViewSupport.restoreClipPath(c, clipSaveCount);
     c.restoreToCount(saveCount);
   }
@@ -612,7 +690,7 @@ public final class WebAppTabsOverlay extends View implements
   private long startTime;
 
   private @Nullable Card findCardAt (float x, float y) {
-    if (openAnimator.getFactor() < 1f || isClosing) {
+    if (openAnimator.getFactor() < 1f || isClosing || selectedCard != null) {
       return null;
     }
     for (int i = 0; i < cards.size(); i++) {
@@ -642,7 +720,7 @@ public final class WebAppTabsOverlay extends View implements
   @SuppressLint("ClickableViewAccessibility")
   @Override
   public boolean onTouchEvent (MotionEvent e) {
-    if (isClosing) {
+    if (isClosing || selectedCard != null) {
       return true;
     }
     final float x = e.getX();
@@ -768,7 +846,7 @@ public final class WebAppTabsOverlay extends View implements
     } else if (pressedCloseAll && buttonRect.contains(x, y)) {
       closeAll();
     } else if (eventTime - startTime <= ViewConfiguration.getTapTimeout() * 1.2f) {
-      close(false);
+      close();
     }
   }
 
@@ -777,7 +855,7 @@ public final class WebAppTabsOverlay extends View implements
     final float scrollMin = getScrollMin(toCount);
     final float scrollMax = Math.max(scrollMin, getScrollMax(toCount));
     if (offset < scrollMin - window * .15f) {
-      close(false);
+      close();
     } else if (offset < scrollMin) {
       animateScroll(scrollMin);
     } else if (velocityTracker != null) {
@@ -849,7 +927,7 @@ public final class WebAppTabsOverlay extends View implements
       if (!isReady()) {
         return;
       }
-      // Front card first, the order of the strip
+      // Front card first, the newest app
       for (int i = 0; i < cards.size(); i++) {
         if (isAccessible(cards.get(i))) {
           virtualViewIds.add(i);

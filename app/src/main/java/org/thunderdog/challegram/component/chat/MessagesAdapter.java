@@ -228,21 +228,18 @@ public class MessagesAdapter extends RecyclerView.Adapter<MessagesHolder> {
     if (items != null) {
       items.get(index).onDestroy();
       items.set(index, msg);
-      boolean includeTop = index > 0;
-      if (includeTop) {
+      boolean hasNewerMessage = index > 0;
+      if (hasNewerMessage) {
         TGMessage bottomMessage = items.get(index - 1);
         bottomMessage.mergeWith(msg, index == 1);
         bottomMessage.rebuildLayout();
       }
-      if (index + 1 < items.size()) {
-        msg.mergeWith(items.get(index + 1), index == 0);
-        msg.rebuildLayout();
-        notifyItemRangeChanged(includeTop ? index - 1 : index, includeTop ? 3 : 2);
-      } else {
-        msg.mergeWith(null, index == 0);
-        msg.rebuildLayout();
-        notifyItemRangeChanged(includeTop ? index - 1 : index, includeTop ? 2 : 1);
-      }
+      boolean hasOlderMessage = index + 1 < items.size();
+      msg.mergeWith(hasOlderMessage ? items.get(index + 1) : null, index == 0);
+      // Binding requests the media before the replacement view gets measured.
+      msg.prepareLayout();
+      notifyItemRangeChanged(hasNewerMessage ? index - 1 : index,
+        1 + (hasNewerMessage ? 1 : 0) + (hasOlderMessage ? 1 : 0));
     }
   }
 
