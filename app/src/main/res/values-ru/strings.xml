@@ -35,10 +35,6 @@
   <string name="WebProxy">WEB-прокси</string>
   <string name="AddWebProxy">Добавить WEB-прокси</string>
   <string name="ProxyWeb">WEB %1$s</string>
-  <string name="WebProxyHint">WEB-прокси передаёт трафик Telegram через HTTPS-страницу сайта прокси в скрытом WebView. Введите имя хоста, при необходимости с путём (host/path), и секрет: 32 шестнадцатеричные цифры, перед ними может стоять dd. Нужен актуальный Android System WebView. Подключение работает, пока приложение запущено.</string>
-  <string name="WebProxyInvalid">Неверный адрес или секрет. Укажите имя хоста (можно с путём, без схемы и порта) и секрет из 32 шестнадцатеричных цифр.</string>
-  <string name="EnableProxyAlertHintWeb">Трафик идёт через HTTPS-страницу этого сайта в скрытом WebView. Это работает, только пока приложение запущено, а сайт должен поддерживать мост WEB-прокси.</string>
-  <string name="UseProxyType">Тип</string>
   <string name="ProxyHintPill">%1$s · Нажмите для прокси</string>
 
   <string name="ThemeMonetWhite">Monet (светлая)</string>

@@ -345,7 +345,10 @@ public final class TdlibChatList implements Comparator<TdlibChatList.Entry> {
       return;
     }
     setState(State.LOADING);
-    tdlib.send(new TdApi.LoadChats(chatList, limit), loadHandler());
+    TdApi.LoadChats function = new TdApi.LoadChats(chatList, limit);
+    if (!tdlib.sendOptional(function, Tdlib.ResultHandler.toTdlibHandler(loadHandler()))) {
+      finishPage(LoadResult.ERROR, false);
+    }
   }
 
   // PAGE is progress; END and ERROR both finish the traversal.
@@ -449,10 +452,28 @@ public final class TdlibChatList implements Comparator<TdlibChatList.Entry> {
       Entry entry = list.get(index);
       removeChatFromList(index, new Tdlib.ChatChange(new TdApi.ChatPosition(entry.effectivePosition.list, 0, false, entry.effectivePosition.source), Tdlib.ChatChange.ORDER));
     }
-    if (state == State.LOADING) {
-      cancelLoadHandler();
+    finishPage(LoadResult.ERROR, true);
+  }
+
+  private void finishPage (LoadResult result, boolean cleared) {
+    cancelLoadHandler();
+    // Listeners may start a new page synchronously. Its callbacks belong to that request.
+    List<RunnableData<LoadResult>> callbacks = new ArrayList<>(onLoadMore);
+    onLoadMore.clear();
+    if (cleared) {
+      int oldState = state;
+      state = State.END_NOT_REACHED;
+      tdlib.listeners().updateChatListStateChanged(this, state, oldState);
+    } else {
+      setState(switch (result) {
+        case PAGE -> State.END_NOT_REACHED;
+        case END -> State.END_REACHED;
+        case ERROR -> State.LOAD_FAILED;
+      });
     }
-    setState(State.END_NOT_REACHED);
+    for (RunnableData<LoadResult> callback : callbacks) {
+      callback.runWithData(result);
+    }
   }
 
   // Load handler
@@ -473,20 +494,8 @@ public final class TdlibChatList implements Comparator<TdlibChatList.Entry> {
       handler  = new Tdlib.CancellableResultHandler<>() {
         @Override
         public void act (TdApi.Ok result, @Nullable TdApi.Error error) {
-          cancelLoadHandler();
-          LoadResult status = error == null ? LoadResult.PAGE :
-            error.code == 404 ? LoadResult.END : LoadResult.ERROR;
-          // State listeners may start the next request; don't drain its callbacks here.
-          List<RunnableData<LoadResult>> callbacks = new ArrayList<>(onLoadMore);
-          onLoadMore.clear();
-          setState(switch (status) {
-            case PAGE -> State.END_NOT_REACHED;
-            case END -> State.END_REACHED;
-            case ERROR -> State.LOAD_FAILED;
-          });
-          for (RunnableData<LoadResult> callback : callbacks) {
-            callback.runWithData(status);
-          }
+          finishPage(error == null ? LoadResult.PAGE :
+            error.code == 404 ? LoadResult.END : LoadResult.ERROR, false);
         }
       };
       _loadHandler = handler;

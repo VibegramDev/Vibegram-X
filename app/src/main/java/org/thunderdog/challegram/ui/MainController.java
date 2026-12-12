@@ -2169,6 +2169,7 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
 
   private boolean notificationsRequested;
   private boolean notificationsRequestPending;
+  private static boolean localNetworkAccessChecked;
 
   private void showAnnoyingAlertsForCompliance (boolean fromAppResume) {
     if (Config.ENABLE_TEST_HOOKS) {
@@ -2188,20 +2189,25 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && granted) {
               tdlib.notifications().onNotificationPermissionGranted();
             }
-            syncContacts(null);
+            syncContacts(this::checkLocalNetworkAccess);
           })) {
             notificationsRequestPending = true;
           } else {
-            syncContacts(null);
+            syncContacts(this::checkLocalNetworkAccess);
           }
         }
       }
     }, null, 1000L));
   }
 
-  // Side drawer is disabled (product decision): no menu button, no edge-swipe / programmatic opening.
-  // DrawerController stays in the code base unused. Search / select modes still get Back / Close.
+  private void checkLocalNetworkAccess () {
+    if (!localNetworkAccessChecked && !isDestroyed()) {
+      localNetworkAccessChecked = true;
+      tdlib.ui().requestLocalNetworkAccess(this, true);
+    }
+  }
 
+  // Side drawer is disabled. Search and selection still show their Back and Close buttons.
   @Override
   protected int getBackButton () {
     return BackHeaderButton.TYPE_NONE;

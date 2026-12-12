@@ -154,9 +154,13 @@ public class AudioService extends Service implements TGPlayerController.TrackLis
     return isRunning;
   }
 
+  private static @Nullable TdApi.Audio audioOf (TdApi.Message track) {
+    return track != null && track.content instanceof TdApi.MessageAudio audio ? audio.audio : null;
+  }
+
   private String getTrackTitle () {
-    if (currentTrack.content.getConstructor() == TdApi.MessageAudio.CONSTRUCTOR) {
-      return TD.getTitle(((TdApi.MessageAudio) currentTrack.content).audio);
+    if (currentAudio != null) {
+      return TD.getTitle(currentAudio);
     }
     if (Passcode.instance().isLocked()) {
       // The notification and the lock screen player are public: no sender while the app is locked, as in chat notifications
@@ -167,8 +171,8 @@ public class AudioService extends Service implements TGPlayerController.TrackLis
   }
 
   private String getTrackSubtitle () {
-    if (currentTrack.content.getConstructor() == TdApi.MessageAudio.CONSTRUCTOR) {
-      return TD.getSubtitle(((TdApi.MessageAudio) currentTrack.content).audio);
+    if (currentAudio != null) {
+      return TD.getSubtitle(currentAudio);
     }
     return Lang.getString(currentTrack.content.getConstructor() == TdApi.MessageVideoNote.CONSTRUCTOR ? R.string.AttachRound : R.string.AttachAudio);
   }
@@ -286,7 +290,9 @@ public class AudioService extends Service implements TGPlayerController.TrackLis
     if (isInitialized()) {
       this.trackIndex = newIndex;
       this.playState = playState;
-      setTrack(tdlib, newTrack);
+      if (isSupportedTrack(newTrack)) {
+        setTrack(tdlib, newTrack);
+      }
     }
   }
 
@@ -344,6 +350,26 @@ public class AudioService extends Service implements TGPlayerController.TrackLis
   }
 
   @Override
+  public void onTrackListItemChanged (
+    Tdlib tdlib,
+    TdApi.Message track,
+    int position,
+    boolean fileChanged
+  ) {
+    if (!isInitialized() || position != trackIndex || !isSupportedTrack(track)) {
+      return;
+    }
+    if (fileChanged) {
+      changeTrack(tdlib, track);
+    } else {
+      currentTrack = track;
+      currentAudio = audioOf(track);
+      setSessionMetadata();
+      updateNotification();
+    }
+  }
+
+  @Override
   public void onTrackListItemRangeAdded (Tdlib tdlib, List<TdApi.Message> addedItems, boolean areNew) {
     if (!isInitialized()) {
       return;
@@ -376,6 +402,7 @@ public class AudioService extends Service implements TGPlayerController.TrackLis
 
   private Tdlib currentTdlib;
   private TdApi.Message currentTrack;
+  private TdApi.Audio currentAudio;
   private Bitmap currentCover, oldCover;
   private Bitmap emptyCover;
 
@@ -401,7 +428,10 @@ public class AudioService extends Service implements TGPlayerController.TrackLis
     if (currentTdlib == tdlib && TGPlayerController.compareTracks(currentTdlib, tdlib, currentTrack, track)) {
       return;
     }
+    changeTrack(tdlib, track);
+  }
 
+  private void changeTrack (Tdlib tdlib, TdApi.Message track) {
     boolean hadTrack = currentTrack != null;
     boolean hasTrack = track != null;
 
@@ -412,6 +442,7 @@ public class AudioService extends Service implements TGPlayerController.TrackLis
 
     this.currentTdlib = tdlib;
     this.currentTrack = track;
+    this.currentAudio = audioOf(track);
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       if (currentCover != null) {
         this.oldCover = recycleBitmap(oldCover);

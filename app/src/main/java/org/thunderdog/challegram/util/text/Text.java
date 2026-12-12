@@ -2054,6 +2054,7 @@ public class Text implements Runnable, Emoji.CountLimiter, CounterTextPart, List
       boolean done = false;
       int lastCodePoint = 0;
       float lastCodePointWidth = -1;
+      boolean splitGroup = false;
 
       for (currentEnd = start; currentEnd < end && !done; ) {
         int codePoint = in.codePointAt(currentEnd);
@@ -2063,7 +2064,7 @@ public class Text implements Runnable, Emoji.CountLimiter, CounterTextPart, List
           break;
         }
 
-        if (currentEnd + charCount < end && !isSplitterCodePoint(codePoint, true)) {
+        if (!splitGroup && currentEnd + charCount < end && !isSplitterCodePoint(codePoint, true)) {
           boolean lookupSplitters = true; // Character.getType(codePoint) != Character.START_PUNCTUATION;
 
           int codePointCount = 0;
@@ -2101,6 +2102,9 @@ public class Text implements Runnable, Emoji.CountLimiter, CounterTextPart, List
             availWidth = maxWidth - wrapStartX;
             done = true;
             // charWidth = 0; // FIXME?
+          } else if (currentEnd == start && charCount > Character.charCount(codePoint)) {
+            splitGroup = true;
+            continue;
           } else {
             break;
           }
@@ -2197,7 +2201,8 @@ public class Text implements Runnable, Emoji.CountLimiter, CounterTextPart, List
 
     if (futureEnd != -1) {
       if (isChild) {
-        childWidth[0] -= fullWidth;
+        // From the rest measured when the estimate ran out, or each next line measures it again
+        childWidth[0] = futureWidth;
         return end;
       } else {
         childWidth = new float[1];
@@ -2476,7 +2481,7 @@ public class Text implements Runnable, Emoji.CountLimiter, CounterTextPart, List
   ) {
     // A word of a right-to-left paragraph may come in parts of different runs, e.g. "@" and "name",
     // and a line breaks between them only where UAX #14 allows
-    if (out.isEmpty()) {
+    if (out.isEmpty() || start == 0) {
       return false;
     }
     TextPart previous = out.get(out.size() - 1);
@@ -4300,6 +4305,7 @@ public class Text implements Runnable, Emoji.CountLimiter, CounterTextPart, List
   public interface ClickCallback {
     @Nullable
     default ThemeDelegate getForcedTheme (View view, Text text) { return null; }
+    default boolean canCopyContent () { return true; }
     default boolean forceInstantView (String link) { return false; }
     default TdApi.LinkPreview findLinkPreview (String link) { return null; }
     default boolean onCommandClick (View view, Text text, TextPart part, String command, boolean isLongPress) { return false; }
@@ -4718,13 +4724,16 @@ public class Text implements Runnable, Emoji.CountLimiter, CounterTextPart, List
             // A tooltip at the icon in place of a toast, also where the system shows its own panel
             // of the clipboard
             final QuoteBackground copiedBlock = pressedQuote;
-            final TextEntity copiedEntity = copiedBlock.entity;
-            final String code = getCode(copiedEntity);
-            UI.copyText(TD.toCopyText(code, copiedEntity.getCodeBlockType()), 0);
+            final boolean canCopy = callback == null || callback.canCopyContent();
+            if (canCopy) {
+              final TextEntity copiedEntity = copiedBlock.entity;
+              final String code = getCode(copiedEntity);
+              UI.copyText(TD.toCopyText(code, copiedEntity.getCodeBlockType()), 0);
+            }
             UI.getContext(view.getContext()).tooltipManager()
               .builder(view, viewProvider)
               .locate((targetView, outRect) -> copiedBlock.getCopyButtonBounds(outRect))
-              .show(null, R.string.CopiedCode)
+              .show(null, canCopy ? R.string.CopiedCode : R.string.ChannelNoCopy)
               .hideDelayed();
             if (!isQuoteClicked) {
               ViewUtils.onClick(view);

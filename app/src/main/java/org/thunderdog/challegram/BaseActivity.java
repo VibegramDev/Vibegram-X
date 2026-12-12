@@ -88,7 +88,6 @@ import org.thunderdog.challegram.core.Lang;
 import org.thunderdog.challegram.data.InlineResult;
 import org.thunderdog.challegram.data.TGReaction;
 import org.thunderdog.challegram.mediaview.MediaViewController;
-import org.thunderdog.challegram.proxy.WebProxyTransport;
 import org.thunderdog.challegram.navigation.ActivityResultHandler;
 import org.thunderdog.challegram.navigation.BackPressMode;
 import org.thunderdog.challegram.navigation.AlertPopup;
@@ -170,6 +169,7 @@ import me.vkryl.core.reference.ReferenceList;
 import me.vkryl.core.reference.ReferenceUtils;
 import nl.dionsegijn.konfetti.xml.KonfettiView;
 import tgx.app.RecaptchaProviderRegistry;
+import tgx.webproxy.WebProxyCarriers;
 
 @SuppressWarnings("deprecation")
 public abstract class BaseActivity extends FragmentActivity implements View.OnTouchListener, FactorAnimator.Target, Keyboard.OnStateChangeListener, ThemeChangeListener, SensorEventListener, TGPlayerController.TrackChangeListener, TGLegacyManager.EmojiLoadListener, Lang.Listener, Handler.Callback {
@@ -256,6 +256,8 @@ public abstract class BaseActivity extends FragmentActivity implements View.OnTo
           return new ClickBait(R.drawable.baseline_cake_variant_14, false);
         case Tdlib.ResolvableProblem.SET_LOGIN_EMAIL:
           return new ClickBait(R.drawable.baseline_alternate_email_14, false);
+        case Tdlib.ResolvableProblem.ADD_LOGIN_PASSKEY:
+          return new ClickBait(R.drawable.baseline_vpn_key_14, false);
       }
     }
     return null;
@@ -493,6 +495,7 @@ public abstract class BaseActivity extends FragmentActivity implements View.OnTo
     UI.setContext(this);
 
     AppState.initApplication();
+    WebProxyCarriers.deleteLeftProfilesAfterStart();
     AppState.ensureReady();
 
     RecaptchaProviderRegistry.setApplication(this.getApplication());
@@ -1153,7 +1156,6 @@ public abstract class BaseActivity extends FragmentActivity implements View.OnTo
   }
 
   private void notifyActivityResume () {
-    WebProxyTransport.onForeground();
     for (ActivityListener listener : activityListeners) {
       listener.onActivityResume();
     }
@@ -1242,6 +1244,7 @@ public abstract class BaseActivity extends FragmentActivity implements View.OnTo
       }
     }
     setOnline(true);
+    TdlibManager.instance().checkLocalNetworkAccess();
     try {
       super.onResume();
     } catch (Throwable t) {
@@ -1278,6 +1281,32 @@ public abstract class BaseActivity extends FragmentActivity implements View.OnTo
   protected void setOnline (boolean isOnline) {
     if (tdlib != null) {
       tdlib.setOnline(isOnline);
+    }
+    if (screenTdlib != null && screenTdlib != tdlib) {
+      screenTdlib.setOnline(isOnline);
+    }
+  }
+
+  // Offline, TDLib waits up to 5 minutes between its attempts to connect
+  private @Nullable Tdlib screenTdlib;
+
+  public final @Nullable Tdlib screenTdlib () {
+    return screenTdlib;
+  }
+
+  public final void setScreenTdlib (@Nullable Tdlib screenTdlib) {
+    if (this.screenTdlib == screenTdlib) {
+      return;
+    }
+    if (this.screenTdlib != null && this.screenTdlib != tdlib) {
+      this.screenTdlib.setOnline(false);
+    }
+    this.screenTdlib = screenTdlib;
+    if (screenTdlib != null && activityState == UI.State.RESUMED) {
+      screenTdlib.setOnline(true);
+    }
+    if (statusBar != null) {
+      statusBar.setScreenTdlib(screenTdlib);
     }
   }
 
@@ -1640,6 +1669,16 @@ public abstract class BaseActivity extends FragmentActivity implements View.OnTo
     if (statusBar != null) {
       statusBar.updateVisible();
     }
+  }
+
+  private boolean isCodeLanguagesWaiting;
+
+  public boolean isCodeLanguagesWaiting () {
+    return isCodeLanguagesWaiting;
+  }
+
+  public void setCodeLanguagesWaiting (boolean isWaiting) {
+    this.isCodeLanguagesWaiting = isWaiting;
   }
 
   @Override
@@ -2610,6 +2649,9 @@ public abstract class BaseActivity extends FragmentActivity implements View.OnTo
     windows.add(window);
     checkDisallowScreenshots();
     window.showBoundWindow(rootView);
+    if (isPasscodeShowing) {
+      window.hideTemporarily();
+    }
     notifyBackPressAvailabilityChanged();
   }
 
@@ -2999,7 +3041,6 @@ public abstract class BaseActivity extends FragmentActivity implements View.OnTo
     }
     for (PopupLayout popupLayout : windows) {
       boolean shouldDisallowScreenshots = popupLayout.shouldDisallowScreenshots();
-      popupLayout.checkWindowFlags();
       if (shouldDisallowScreenshots) {
         disallowScreenshots = true;
       }
@@ -3009,12 +3050,20 @@ public abstract class BaseActivity extends FragmentActivity implements View.OnTo
       if (popupLayout == null)
         continue;
       boolean shouldDisallowScreenshots = popupLayout.shouldDisallowScreenshots();
-      popupLayout.checkWindowFlags();
       if (shouldDisallowScreenshots) {
         disallowScreenshots = true;
       }
     }
     setDisallowScreenshots(disallowScreenshots);
+    for (PopupLayout popupLayout : windows) {
+      popupLayout.checkWindowFlags();
+    }
+    for (int i = 0; i < forgottenWindows.size(); i++) {
+      PopupLayout popupLayout = forgottenWindows.valueAt(i);
+      if (popupLayout != null) {
+        popupLayout.checkWindowFlags();
+      }
+    }
   }
 
   private void setDisallowScreenshots (boolean disallow) {
