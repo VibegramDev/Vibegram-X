@@ -79,6 +79,7 @@ public class TinyAsrTest {
 }'''
     }
     files['org/thunderdog/challegram/stt/VoskShort.java']='package org.thunderdog.challegram.stt; import java.io.*; final class VoskShort { String recognize(File dir,float[] samples,SttEngine engine) throws IOException { throw new UnsatisfiedLinkError(); } void release(){} }'
+    files['org/thunderdog/challegram/stt/GigaAmEngine.java']='package org.thunderdog.challegram.stt; import java.io.*; final class GigaAmEngine extends SttEngine { GigaAmEngine(File a,File b){throw new AssertionError();} String transcribe(float[] x,int n,Listener l){throw new AssertionError();} public void release(){} }'
     for p,s in files.items():f=w/p;f.parent.mkdir(parents=True,exist_ok=True);f.write_text(s)
     names=['SttEngine','SttModel','SttSubtitles','TinyAsrNative','TinyAsrEngine','TinyAsrLanguages','ShortReply']
     if os.environ.get('TINYASR_TEST_ANDROID_SOURCES'):

@@ -75,7 +75,7 @@ public final class SttManager {
 
   // Android's ARM translator on an x86 emulator crashes in ORT's static CPU initializer,
   // before JNI can report an error. Only load sherpa for a native ABI, not a translated one.
-  boolean supportsShort () {
+  public boolean supportsSherpa () {
     if (Build.VERSION.SDK_INT < 21) return false;
     String path = context.getApplicationInfo().nativeLibraryDir;
     String first = Build.SUPPORTED_ABIS[0];
@@ -341,15 +341,17 @@ public final class SttManager {
   private volatile Boolean coreReady;
 
   private boolean canRecognize (SttModel model) {
+    if (model != SttModel.TINY && !supportsSherpa()) return false;
     if (isDownloaded(model)) return true;
-    if (model != getSelectedModel()) return false;
+    if (model != SttModel.TINY || model != getSelectedModel()) return false;
     Boolean ready = coreReady;
     if (ready == null) coreReady = ready = checkDownloaded(model, false);
     return ready;
   }
 
-  /** The complete TinyASR + Vosk bundle is on disk. Cached: safe to call while drawing. */
+  /** The complete selection is on disk. Cached: safe to call while drawing. */
   public boolean isDownloaded (SttModel model) {
+    if (model == SttModel.HYBRID) return isDownloaded(SttModel.TINY) && isDownloaded(SttModel.GIGA);
     Boolean cached = downloadedCache.get(model.id);
     if (cached == null) {
       cached = checkDownloaded(model, true);
@@ -375,6 +377,7 @@ public final class SttManager {
     if (isDownloaded(model)) {
       return false;
     }
+    if (model == SttModel.HYBRID) return false;
     Boolean cached = partialCache.get(model.id);
     if (cached == null) {
       String[] names = getModelDir(model).list();
@@ -401,10 +404,18 @@ public final class SttManager {
   }
 
   public boolean isDownloading (SttModel model) {
+    if (model == SttModel.HYBRID) return installingHybrid;
     return downloads.containsKey(model.id) || restartAfterStop.contains(model.id);
   }
 
   public float getDownloadProgress (SttModel model) {
+    if (model == SttModel.HYBRID) {
+      float bytes = 0;
+      for (SttModel pack : new SttModel[] {SttModel.TINY, SttModel.GIGA}) {
+        bytes += (isDownloaded(pack) ? 1f : getDownloadProgress(pack)) * pack.totalSize();
+      }
+      return bytes / model.totalSize();
+    }
     Float progress = downloadProgress.get(model.id);
     return progress != null ? progress : 0f;
   }
@@ -419,6 +430,12 @@ public final class SttManager {
   }
 
   public void setSelectedModel (@Nullable SttModel model) {
+    setSelectedModel(model, false);
+  }
+
+  private void setSelectedModel (@Nullable SttModel model, boolean keepHybrid) {
+    boolean wasInstallingHybrid = installingHybrid;
+    if (!keepHybrid) installingHybrid = false;
     SttModel old = getSelectedModel();
     boolean replacingLegacy = old == null && model != null && Settings.instance().getSttModelId() != null;
     selectedModel = model;
@@ -429,6 +446,9 @@ public final class SttManager {
     }
     if (model != null) {
       notifyModel(model);
+    }
+    if (wasInstallingHybrid && !keepHybrid && old != SttModel.HYBRID && model != SttModel.HYBRID) {
+      notifyModel(SttModel.HYBRID);
     }
     // Finished results are discarded so switching back to a model runs it again.
     transcriptionResults.clear();
@@ -486,6 +506,9 @@ public final class SttManager {
         }
       }
     });
+    if (isHybridPack(model)) {
+      notifyModel(SttModel.HYBRID);
+    }
   }
 
   private void notifyTranscription (@Nullable String key) {
@@ -519,9 +542,33 @@ public final class SttManager {
     }
   }
 
+  // UI thread. Reuse the two normal download jobs including their resume/delete guards.
+  private boolean installingHybrid;
+  /** Hybrid-only active downloads and queued restarts, retained until they finish or are cancelled. UI thread. */
+  private final Set<String> hybridDownloads = new HashSet<>();
+
+  private static boolean isHybridPack (SttModel model) {
+    return model == SttModel.TINY || model == SttModel.GIGA;
+  }
+
   public void download (SttModel model) {
-    if (downloads.containsKey(model.id) || isDownloaded(model)) {
+    if (model == SttModel.HYBRID) {
+      if (isDownloaded(model)) return;
+      installingHybrid = true;
+      downloadPack(SttModel.TINY, true);
+      downloadPack(SttModel.GIGA, true);
+      notifyModel(model);
       return;
+    }
+    downloadPack(model, false);
+  }
+
+  private void downloadPack (SttModel model, boolean hybridOnly) {
+    if (isDownloading(model) || isDownloaded(model)) {
+      return;
+    }
+    if (hybridOnly) {
+      hybridDownloads.add(model.id);
     }
     if (stoppingDownloads.containsKey(model.id) || deletingModels.contains(model.id) || pendingDeletes.contains(model.id)) {
       // the cancelled download still writes its .part file, or the files are being deleted: start again after that
@@ -565,11 +612,15 @@ public final class SttManager {
     }
     boolean wasActive = downloads.remove(model.id, task);
     stoppingDownloads.remove(model.id, task);
+    boolean autoSelect = false;
     if (wasActive) {
       downloadProgress.remove(model.id);
-    }
-    if (success && wasActive && !task.cancelled && isDownloaded(model) && getSelectedModel() == null) {
-      setSelectedModel(model);
+      boolean hybridOnly = hybridDownloads.remove(model.id);
+      boolean ready = success && !task.cancelled && isDownloaded(model);
+      if (installingHybrid && isHybridPack(model) && !ready) {
+        installingHybrid = false;
+      }
+      autoSelect = ready && !hybridOnly;
     }
     // Completing a bundle for the same selection must not discard open transcripts.
     if (!success && wasActive && !task.cancelled) {
@@ -586,15 +637,38 @@ public final class SttManager {
     if (!stoppingDownloads.containsKey(model.id)) {
       if (pendingDeletes.contains(model.id)) {
         deleteFilesWhenStopped(model);
-      } else if (restartAfterStop.remove(model.id)) {
-        downloadProgress.remove(model.id);
-        download(model);
+      } else {
+        restartDownload(model);
       }
+    }
+    if (autoSelect && getSelectedModel() == null) {
+      setSelectedModel(model, true);
     }
     notifyModel(model);
   }
 
+  private void restartDownload (SttModel model) {
+    if (restartAfterStop.remove(model.id)) {
+      downloadProgress.remove(model.id);
+      // The stopped task may have finished writing the pack, so only keep ownership if we restart.
+      downloadPack(model, hybridDownloads.remove(model.id));
+    }
+    if (installingHybrid && isHybridPack(model) && !isDownloading(SttModel.TINY) && !isDownloading(SttModel.GIGA) &&
+        isDownloaded(SttModel.HYBRID)) {
+      setSelectedModel(SttModel.HYBRID);
+    }
+  }
+
   public void cancelDownload (SttModel model) {
+    if (model == SttModel.HYBRID) {
+      installingHybrid = false;
+      if (hybridDownloads.contains(SttModel.TINY.id)) cancelDownload(SttModel.TINY);
+      if (hybridDownloads.contains(SttModel.GIGA.id)) cancelDownload(SttModel.GIGA);
+      notifyModel(model);
+      return;
+    }
+    if (isHybridPack(model)) installingHybrid = false;
+    hybridDownloads.remove(model.id);
     restartAfterStop.remove(model.id);
     DownloadTask task = downloads.remove(model.id);
     if (task != null) {
@@ -613,18 +687,19 @@ public final class SttManager {
 
   /** Deletes the model, or the files left by a stopped download. */
   public void delete (SttModel model) {
+    if (model == SttModel.HYBRID) return; // Only the two physical packs can be removed.
     cancelDownload(model);
-    coreReady = false;
+    if (model == SttModel.TINY) coreReady = false;
     downloadedCache.put(model.id, false);
     partialCache.put(model.id, false);
-    if (getSelectedModel() == model) {
+    if (getSelectedModel() == model || getSelectedModel() == SttModel.HYBRID) {
       setSelectedModel(null);
     }
     // a download requested before the files are gone waits for the deletion
     pendingDeletes.add(model.id);
     submitRecognitionTask(false, () -> {
       synchronized (engineLock) {
-        if (model.id.equals(engineModelId) && engine != null) {
+        if ((model.id.equals(engineModelId) || SttModel.HYBRID.id.equals(engineModelId)) && engine != null) {
           engine.release();
           engine = null;
           engineModelId = null;
@@ -651,10 +726,7 @@ public final class SttManager {
       UI.post(() -> {
         deletingModels.remove(model.id);
         invalidateFileState(model);
-        if (restartAfterStop.remove(model.id)) {
-          downloadProgress.remove(model.id);
-          download(model);
-        }
+        restartDownload(model);
         notifyModel(model);
       });
     });

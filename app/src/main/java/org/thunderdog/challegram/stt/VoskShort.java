@@ -16,7 +16,7 @@ final class VoskShort {
 
   String recognize (File dir, float[] samples, SttEngine engine) throws IOException {
     engine.checkCancelled();
-    if (!SttManager.instance().supportsShort()) return "";
+    if (!SttManager.instance().supportsSherpa()) return "";
     if (recognizer == null) {
       for (SttModel.FileSpec spec : SttModel.ALL[0].files) {
         if (!spec.name.startsWith("vosk-small-ru/")) continue;

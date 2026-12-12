@@ -79,9 +79,12 @@ public class SettingsVoiceTranscriptionController extends RecyclerViewController
     ArrayList<ListItem> items = new ArrayList<>();
     items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.vg_SttDescription));
 
-    SttModel model = SttModel.ALL[0];
     items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
-    items.add(new ListItem(ListItem.TYPE_VALUED_SETTING_COMPACT_WITH_RADIO, R.id.btn_vgSttModel, 0, model.title, false).setData(model));
+    for (SttModel model : SttModel.ALL) {
+      if (model != SttModel.TINY && !SttManager.instance().supportsSherpa()) continue;
+      if (model != SttModel.TINY) items.add(new ListItem(ListItem.TYPE_SEPARATOR));
+      items.add(new ListItem(ListItem.TYPE_VALUED_SETTING_COMPACT_WITH_RADIO, R.id.btn_vgSttModel, 0, model.title, false).setData(model));
+    }
     if (isTinySelected()) {
       items.add(new ListItem(ListItem.TYPE_SEPARATOR));
       items.add(new ListItem(ListItem.TYPE_VALUED_SETTING, R.id.btn_vgSttTinyLanguages, 0, R.string.vg_SttTinyLanguages));
@@ -100,7 +103,7 @@ public class SettingsVoiceTranscriptionController extends RecyclerViewController
 
   private static boolean isTinySelected () {
     SttModel model = SttManager.instance().getSelectedModel();
-    return model != null;
+    return model == SttModel.TINY;
   }
 
   private static int[] tinyLanguageNames () {
@@ -141,6 +144,8 @@ public class SettingsVoiceTranscriptionController extends RecyclerViewController
       // The icon is drawn by the row itself, so a theme change that redraws the row repaints them.
       view.addDrawModifier(action.decoration, false);
     }
+    boolean shared = model == SttModel.HYBRID && SttManager.instance().isDownloaded(model);
+    action.setVisibility(shared ? View.GONE : View.VISIBLE);
     action.setModel(model);
     view.invalidate();
   }
@@ -215,7 +220,7 @@ public class SettingsVoiceTranscriptionController extends RecyclerViewController
 
     @Override
     public void afterDraw (View view, Canvas c) {
-      if (model == null || icon == null) {
+      if (model == null || icon == null || (model == SttModel.HYBRID && SttManager.instance().isDownloaded(model))) {
         return;
       }
       boolean rtl = Lang.rtl();
@@ -272,6 +277,7 @@ public class SettingsVoiceTranscriptionController extends RecyclerViewController
     }
     // only the percentage in this model's subtitle changed
     adapter.updateValuedSettingByData(model);
+    if (SttManager.instance().isDownloading(SttModel.HYBRID)) adapter.updateValuedSettingByData(SttModel.HYBRID);
   }
 
   @Override

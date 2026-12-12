@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
   <string name="vg_SttTitle">Расшифровка и диктовка</string>
-  <string name="vg_SttDescription">Голосовые, кружки и диктовка распознаются на устройстве. TinyASR и Vosk скачиваются одним пакетом.</string>
+  <string name="vg_SttDescription">Распознавание на устройстве. GigaAM + TinyASR использует оба пакета и уточняет английские слова в русской речи.</string>
   <string name="vg_SttDownloadingProgress">загрузка %1$s</string>
   <string name="vg_SttUpgrade">Для расшифровки и диктовки теперь нужен TinyASR. Прежняя модель будет удалена после загрузки.</string>
   <string name="vg_SttDownload">Скачать · %1$s</string>
@@ -21,6 +21,8 @@
   <string name="vg_SttPreparing">Подготовка…</string>
   <string name="vg_SttVideoTooLong">Расшифровать можно только видео до 5 минут</string>
   <string name="vg_SttCopy">Копировать расшифровку</string>
+  <string name="vg_SttLangGigaAm">RU</string>
+  <string name="vg_SttLangHybrid">RU + EN</string>
   <string name="vg_SttLangTinyAsr">RU, EN, UK</string>
   <string name="vg_SttTinyLanguages">Язык распознавания</string>
   <string name="vg_SttTinyLangRu">Русский</string>

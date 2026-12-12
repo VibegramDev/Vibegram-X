@@ -62,6 +62,16 @@ final class TinyAsrEngine extends SttEngine {
     }
   }
 
+  void readHints (float[] samples) throws IOException {
+    words.clear();
+    checkCancelled();
+    try {
+      primary(samples, samples.length, "en,ru", null);
+    } catch (JSONException e) {
+      throw new IOException("Invalid TinyASR hints", e);
+    }
+  }
+
   private String primary (float[] samples, int count, String languages, @Nullable Listener listener) throws IOException, JSONException {
     long file = TinyAsrNative.openFile(models, samples, count, languages);
     if (file == 0) {

@@ -71,6 +71,46 @@ public final class SttSubtitles {
     }
   }
 
+  static void addWords (List<Word> out, String[] tokens, float[] timestamps, float[] durations, long offsetMs) {
+    if (tokens == null || timestamps == null || tokens.length == 0 || tokens.length != timestamps.length) {
+      return;
+    }
+    final boolean hasDurations = durations != null && durations.length == tokens.length;
+    StringBuilder word = null;
+    long wordStart = 0, wordEnd = 0;
+    for (int i = 0; i < tokens.length; i++) {
+      String token = tokens[i];
+      if (token == null || token.isEmpty()) {
+        continue;
+      }
+      final boolean startsWord = token.charAt(0) == ' ' || token.charAt(0) == '\u2581';
+      final String piece = token.replace('\u2581', ' ').trim();
+      final long start = offsetMs + Math.round(timestamps[i] * 1000f);
+      long end;
+      if (hasDurations && durations[i] > 0f) {
+        end = start + Math.round(durations[i] * 1000f);
+      } else if (i + 1 < tokens.length) {
+        end = Math.min(offsetMs + Math.round(timestamps[i + 1] * 1000f), start + 1000);
+      } else {
+        end = start + 400;
+      }
+      if (startsWord || word == null) {
+        if (word != null && word.length() > 0) {
+          out.add(new Word(wordStart, wordEnd, word.toString()));
+        }
+        word = new StringBuilder(piece);
+        wordStart = start;
+        wordEnd = end;
+      } else {
+        word.append(piece);
+        wordEnd = Math.max(wordEnd, end);
+      }
+    }
+    if (word != null && word.length() > 0) {
+      out.add(new Word(wordStart, wordEnd, word.toString()));
+    }
+  }
+
   static @Nullable SttSubtitles build (List<Word> words) {
     if (words.isEmpty()) {
       return null;

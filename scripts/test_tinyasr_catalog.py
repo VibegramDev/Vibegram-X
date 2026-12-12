@@ -16,13 +16,16 @@ public class CatalogTest {
  public static void main(String[] args) {
   SttModel tiny = SttModel.find("telegram_tinyasr_en_ru_uk");
   if (tiny == null) throw new AssertionError("Telegram TinyASR is missing");
-  if (SttModel.ALL.length != 1 || SttModel.ALL[0]!=tiny) throw new AssertionError("Only TinyASR should be selectable");
+  if (SttModel.ALL.length != 3 || SttModel.ALL[0]!=tiny) throw new AssertionError("Expected three modes");
   if (tiny.files.length!=7 || tiny.totalSize()!=63152841L) throw new AssertionError("TinyASR + Vosk pack");
   for (SttModel.FileSpec f : tiny.files) {
    if (!f.url.contains(f.name.startsWith("vosk-small-ru/") ? "/e18123ee13f694036a1eea82eb43f9895387cb59/" : "/5144cc9dc6251fc6f451d59f3431e1664ab07fc3/models/") || f.sha256 == null || !f.sha256.matches("[a-f0-9]{64}")) throw new AssertionError("unpinned file");
   }
-  for (String id : new String[]{"futo_74", "futo_244", "parakeet_ultra", "gigaam_v3_e2e"}) if (SttModel.find(id)!=null) throw new AssertionError(id);
-  System.out.println("PASS only TinyASR with pinned Short pack");
+  for (String id : new String[]{"futo_74", "futo_244", "parakeet_ultra"}) if (SttModel.find(id)!=null) throw new AssertionError(id);
+  SttModel giga=SttModel.find("gigaam_v3_e2e"), hybrid=SttModel.find("gigaam_tinyasr");
+  if(giga==null || giga.files.length!=4 || hybrid==null || hybrid.totalSize()!=tiny.totalSize()+giga.totalSize()) throw new AssertionError("shared packs");
+  for(SttModel.FileSpec f:giga.files) if(!f.url.contains("/c0acd38c8aeb2bdc04da221bd661ffcdb9645f7d/") || !f.sha256.matches("[a-f0-9]{64}")) throw new AssertionError(f.name);
+  System.out.println("PASS three modes, two pinned packs");
  }
 }'''
     }
@@ -36,4 +39,5 @@ ui = (src.parent.parent / 'ui/SettingsVoiceTranscriptionController.java').read_t
 manager = (src.parent / 'SttManager.java').read_text()
 assert 'vg_SttShortDownload' not in ui, 'separate short-answer download'
 assert 'ensureSelectedBundle' in manager, 'old installations left without Vosk'
-assert 'success && wasActive && !task.cancelled && isDownloaded(model)' in manager, 'partial download selected'
+assert 'if (wasActive)' in manager and 'success && !task.cancelled && isDownloaded(model)' in manager, 'partial download selected'
+assert 'ready && !hybridOnly' in manager, 'hybrid-only pack selected on its own'

@@ -88,6 +88,11 @@ public abstract class SttEngine {
   }
 
   public static SttEngine create (SttModel model, File dir) throws IOException {
-    return new TinyAsrEngine(dir);
+    if (model == SttModel.TINY) return new TinyAsrEngine(dir);
+    if (model == SttModel.GIGA) return new GigaAmEngine(dir, null);
+    if (model == SttModel.HYBRID) {
+      return new GigaAmEngine(new File(dir.getParentFile(), SttModel.GIGA.id), new File(dir.getParentFile(), SttModel.TINY.id));
+    }
+    throw new IOException("Unknown speech model");
   }
 }
