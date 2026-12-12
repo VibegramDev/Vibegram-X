@@ -4695,10 +4695,10 @@ public class TdlibUi extends Handler {
 
     c.showOptions(msg, ids.get(), strings.get(), colors.get(), icons.get(), (itemView, id) -> {
       if (id == R.id.btn_addProxy) {
-        Settings.instance().addOrUpdateProxy(proxy, null, true);
+        Settings.instance().addConfirmedProxy(proxy, null, true, Settings.PROXY_ID_NONE);
         requestLocalNetworkAccess(c);
       } else if (id == R.id.btn_save) {
-        Settings.instance().addOrUpdateProxy(proxy, null, false);
+        Settings.instance().addConfirmedProxy(proxy, null, false, Settings.PROXY_ID_NONE);
       } else if (id == R.id.btn_updateWebView) {
         Intents.openGooglePlay(warning.updatePackageName);
       }

@@ -5430,6 +5430,24 @@ public class Settings {
     return findExistingProxyId(getProxyConfigPrefix(proxy.type), serializeProxy(proxy));
   }
 
+  // Match the exact configuration, including the secret. Never count the legacy
+  // prefix here: only entries confirmed through TGX may use its fallback bridge.
+  public boolean isConfirmedWebProxy (@NonNull TdApi.Proxy proxy) {
+    return proxy.type instanceof TdApi.ProxyTypeWeb &&
+      pmc.findByValue(KEY_WEB_PROXY_PREFIX_CONFIG, serializeProxy(proxy)) != null;
+  }
+
+  public boolean isCurrentConfirmedWebProxy (@NonNull TdApi.Proxy proxy) {
+    int id = getEffectiveProxyId();
+    return id > PROXY_ID_NONE && Arrays.equals(pmc.getByteArray(KEY_WEB_PROXY_PREFIX_CONFIG + id), serializeProxy(proxy));
+  }
+
+  public boolean isSavedWebProxy (int id, @NonNull TdApi.Proxy proxy) {
+    Proxy saved = getProxyConfig(id);
+    return saved != null && saved.proxy != null && saved.isWeb() &&
+      Arrays.equals(serializeProxy(saved.proxy), serializeProxy(proxy));
+  }
+
   private int findExistingProxyId (String configPrefix, byte[] data) {
     String existingKey = pmc.findByValue(configPrefix, data);
     if (existingKey != null) {
@@ -5505,6 +5523,14 @@ public class Settings {
    * @return proxy identifier
    */
   public int addOrUpdateProxy (@NonNull TdApi.Proxy proxy, @Nullable String proxyDescription, boolean setAsCurrent, int existingProxyId) {
+    return addOrUpdateProxy(proxy, proxyDescription, setAsCurrent, existingProxyId, false);
+  }
+
+  public int addConfirmedProxy (@NonNull TdApi.Proxy proxy, @Nullable String description, boolean enable, int existingId) {
+    return addOrUpdateProxy(proxy, description, enable, existingId, true);
+  }
+
+  private int addOrUpdateProxy (@NonNull TdApi.Proxy proxy, @Nullable String proxyDescription, boolean setAsCurrent, int existingProxyId, boolean confirmed) {
     final byte[] data = serializeProxy(proxy);
     final String configPrefix = getProxyConfigPrefix(proxy.type);
     final int proxyId;
@@ -5542,6 +5568,12 @@ public class Settings {
       int matchingId = findExistingProxyId(configPrefix, data);
       if (matchingId != PROXY_ID_NONE) {
         proxyId = matchingId;
+        // An explicitly confirmed link may match a pre-TGX record. Move it in
+        // this edit, retaining the id, description, order and usage statistics.
+        if (confirmed && configPrefix.equals(KEY_WEB_PROXY_PREFIX_CONFIG) && pmc.contains(KEY_PROXY_PREFIX_CONFIG + proxyId)) {
+          editor.remove(KEY_PROXY_PREFIX_CONFIG + proxyId);
+          editor.putByteArray(configPrefix + proxyId, data);
+        }
         if (proxyDescription == null && configPrefix.equals(KEY_WEB_PROXY_PREFIX_CONFIG)) {
           proxyDescription = pmc.getString(KEY_PROXY_PREFIX_DESCRIPTION + proxyId, null);
         }
@@ -5725,7 +5757,7 @@ public class Settings {
     public long lastConnectionTime, lastConnectionDuration;
     public long lastPingTime, lastPingResult;
 
-    public int pingCount;
+    public volatile int pingCount;
     public long pingMs = PROXY_TIME_UNSET;
     public @Nullable TdApi.Error pingError;
     public int pingErrorCount;

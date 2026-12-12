@@ -353,7 +353,8 @@ public class EditProxyController extends EditBaseController<EditProxyController.
           .show(tdlib, errorText)
           .hideDelayed();
       } else if (proxy.type.getConstructor() == TdApi.ProxyTypeWeb.CONSTRUCTOR) {
-        confirmWebProxy(proxy);
+        // Store the canonical host and secret TDLib will later return for this carrier.
+        confirmWebProxy(addedProxy.proxy);
       } else {
         saveProxy(proxy, true);
       }
@@ -406,8 +407,7 @@ public class EditProxyController extends EditBaseController<EditProxyController.
   private void saveProxy (@NonNull TdApi.Proxy proxy, boolean enable) {
     Settings.Proxy existingProxy = getArgumentsStrict().existingProxy;
     int proxyId = existingProxy != null ? existingProxy.id : Settings.PROXY_ID_NONE;
-    // Assuming values passed to AddProxy do not differ from the received TdApi.Proxy object
-    int savedProxyId = Settings.instance().addOrUpdateProxy(proxy, existingProxy != null ? existingProxy.description : null, enable, proxyId);
+    int savedProxyId = Settings.instance().addConfirmedProxy(proxy, existingProxy != null ? existingProxy.description : null, enable, proxyId);
     if (navigationController != null) {
       ViewController<?> c = navigationController.getPreviousStackItem();
       if (c != null && c.getId() != R.id.controller_proxyList) {

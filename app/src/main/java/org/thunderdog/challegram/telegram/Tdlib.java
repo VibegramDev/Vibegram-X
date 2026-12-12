@@ -7270,11 +7270,12 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
   public void pingProxy (@NonNull Settings.Proxy proxy, @Nullable RunnableLong after) {
     int proxyId = proxy.id;
     int pingId = ++proxy.pingCount;
+    final TdApi.Proxy checkedProxy = proxy.proxy;
     proxy.pingMs = Settings.PROXY_TIME_LOADING;
     proxy.pingErrorCount = 0;
     notifyPingValueChanged(proxy);
     TdApi.Function<?> function = proxyId != Settings.PROXY_ID_NONE ?
-      new TdApi.AddProxy(proxy.proxy, false, "") :
+      new TdApi.AddProxy(checkedProxy, false, "") :
       new TdApi.PingProxy(null);
     AtomicLong uptimeMillis = new AtomicLong(SystemClock.uptimeMillis());
     Client.ResultHandler handler = new Client.ResultHandler() {
@@ -7293,7 +7294,25 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
           }
           case TdApi.AddedProxy.CONSTRUCTOR: {
             TdApi.AddedProxy addedProxy = (TdApi.AddedProxy) result;
-            sendOptional(new TdApi.PingProxy(addedProxy.proxy), this);
+            if (checkedProxy != null && checkedProxy.type instanceof TdApi.ProxyTypeWeb) {
+              // Serialize the last check and dispatch with row deletion on the UI thread.
+              ui().post(() -> {
+                if (pingId != proxy.pingCount) {
+                  return;
+                }
+                if (Settings.instance().isSavedWebProxy(proxyId, checkedProxy) &&
+                    sendOptional(new TdApi.PingProxy(addedProxy.proxy), this)) {
+                  return;
+                }
+                proxy.pingMs = Settings.PROXY_TIME_EMPTY;
+                notifyPingValueChanged(proxy);
+                if (after != null) {
+                  after.runWithLong(proxy.pingMs);
+                }
+              });
+            } else {
+              sendOptional(new TdApi.PingProxy(addedProxy.proxy), this);
+            }
             return;
           }
           case TdApi.Seconds.CONSTRUCTOR: {

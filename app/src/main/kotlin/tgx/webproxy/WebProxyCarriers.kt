@@ -75,6 +75,20 @@ object WebProxyCarriers {
     return Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1
   }
 
+  // Temporary checks have no TDLib id. Validate their exact config before dispatch.
+  @JvmStatic
+  fun canUseSavedProxy(proxy: TdApi.Proxy?): Boolean =
+    proxy != null && (hasScopedBridge() || Settings.instance().isConfirmedWebProxy(proxy))
+
+  private fun hasScopedBridge(): Boolean {
+    return try {
+      val capabilities = tgx.flavor.webViewCapabilities(AppContext.get())
+      capabilities.hasWebMessageListener && capabilities.hasDocumentStartScript
+    } catch (e: RuntimeException) {
+      false
+    }
+  }
+
   @JvmStatic
   fun open(tdlib: Tdlib, carrier: TdApi.WebProxyCarrier) {
     val key = Key(tdlib.id(), carrier.id)
@@ -124,6 +138,45 @@ object WebProxyCarriers {
     }
   }
 
+  private fun confirmedProxy(carrier: TdApi.WebProxyCarrier, result: TdApi.Object): TdApi.Proxy? {
+    val added = (result as? TdApi.AddedProxies)?.proxies?.firstOrNull {
+      it.id == carrier.proxyId && it.isEnabled
+    } ?: return null
+    return added.proxy.takeIf { Settings.instance().isConfirmedWebProxy(it) }
+  }
+
+  private fun checkAndOpen(
+    tdlib: Tdlib, key: Key, inbox: Inbox, carrier: TdApi.WebProxyCarrier, profile: String, open: () -> Unit
+  ) {
+    if (inboxes[key] !== inbox || inbox.isClosed) {
+      return
+    }
+    if (carrier.isTemporary || hasScopedBridge()) {
+      open()
+      return
+    }
+    // The selected proxy can change during WebView startup. Ask the same account
+    // for the carrier's TDLib proxy, not the global selection or just the host.
+    val sent = tdlib.sendOptional(TdApi.GetProxies()) { result ->
+      UI.post {
+        if (inboxes[key] === inbox && !inbox.isClosed) {
+          val confirmed = confirmedProxy(carrier, result)
+          if (confirmed != null && Settings.instance().isCurrentConfirmedWebProxy(confirmed) &&
+            profiles[key.accountId to networkKey()]?.name == profile
+          ) {
+            open()
+          } else {
+            // Unsupported permanently disables retries, even after confirmation.
+            report(tdlib, key, inbox, TdApi.WebProxyCarrierErrorPaused())
+          }
+        }
+      }
+    }
+    if (!sent) {
+      report(tdlib, key, inbox, TdApi.WebProxyCarrierErrorTerminated())
+    }
+  }
+
   private fun openOnMain(tdlib: Tdlib, key: Key, inbox: Inbox, carrier: TdApi.WebProxyCarrier) {
     if (inboxes[key] !== inbox || inbox.isClosed) {
       return
@@ -144,34 +197,33 @@ object WebProxyCarriers {
     val startTime = SystemClock.uptimeMillis()
     try {
       takeProfile(key.accountId) { profile, isReused ->
-        if (inboxes[key] !== inbox || inbox.isClosed) {
-          return@takeProfile
-        }
-        val opened = try {
-          WebProxyCarrier(AppContext.get(), address, carrier.bridgeObjectName,
-            object : WebProxyCarrier.Host {
-              override fun onText(text: String) {
-                send(tdlib, key, inbox, TdApi.WebProxyCarrierMessageText(text), text.length)
-              }
+        checkAndOpen(tdlib, key, inbox, carrier, profile) {
+          val opened = try {
+            WebProxyCarrier(AppContext.get(), address, carrier.bridgeObjectName,
+              object : WebProxyCarrier.Host {
+                override fun onText(text: String) {
+                  send(tdlib, key, inbox, TdApi.WebProxyCarrierMessageText(text), text.length)
+                }
 
-              override fun onBinary(data: ByteArray) {
-                send(tdlib, key, inbox, TdApi.WebProxyCarrierMessageBinary(data), data.size)
-              }
+                override fun onBinary(data: ByteArray) {
+                  send(tdlib, key, inbox, TdApi.WebProxyCarrierMessageBinary(data), data.size)
+                }
 
-              override fun onFailed(error: TdApi.WebProxyCarrierError) {
-                report(tdlib, key, inbox, error)
-              }
-            }, profile, isReused, startTime)
-        } catch (e: RuntimeException) {
-          report(tdlib, key, inbox, TdApi.WebProxyCarrierErrorTerminated())
-          return@takeProfile
-        }
-        // A carrier that failed while it was made is already reported
-        if (inboxes[key] === inbox) {
-          carriers[key] = opened
-          drain(key, inbox)
-        } else {
-          opened.close()
+                override fun onFailed(error: TdApi.WebProxyCarrierError) {
+                  report(tdlib, key, inbox, error)
+                }
+              }, profile, isReused, startTime)
+          } catch (e: RuntimeException) {
+            report(tdlib, key, inbox, TdApi.WebProxyCarrierErrorTerminated())
+            return@checkAndOpen
+          }
+          // A carrier that failed while it was made is already reported
+          if (inboxes[key] === inbox) {
+            carriers[key] = opened
+            drain(key, inbox)
+          } else {
+            opened.close()
+          }
         }
       }
     } catch (e: RuntimeException) {

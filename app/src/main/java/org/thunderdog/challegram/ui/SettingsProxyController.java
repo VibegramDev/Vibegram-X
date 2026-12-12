@@ -458,6 +458,10 @@ public class SettingsProxyController extends RecyclerViewController<Void> implem
     if (info.isLocalNetworkBlocked) {
       return;
     }
+    if (info.isWeb() && !WebProxyCarriers.canUseSavedProxy(info.proxy)) {
+      editProxy(info);
+      return;
+    }
     int nextPingId = info.pingCount + 1;
     long startUptime = SystemClock.uptimeMillis();
     tdlib.pingProxy(info, pingMs -> runOnUiThreadOptional(() -> {
@@ -532,7 +536,7 @@ public class SettingsProxyController extends RecyclerViewController<Void> implem
   private void pingSite (@NonNull Settings.Proxy info) {
     if (!isCheckedAutomatically() || !WebProxySitePing.isSitePingSupported() ||
       info.isLocalNetworkBlocked || info.proxy == null || info.id == effectiveProxyId ||
-      isDestroyed()) {
+      isDestroyed() || findProxyById(info.id) != info) {
       return;
     }
     SitePing previousPing = sitePings.get(info.id);
@@ -558,6 +562,17 @@ public class SettingsProxyController extends RecyclerViewController<Void> implem
       sitePings.remove(info.id);
       info.siteMs = Settings.PROXY_TIME_EMPTY;
       info.siteStatus = 0;
+    }
+  }
+
+  private void cancelProxyChecks (Settings.Proxy info) {
+    // OkHttp can deliver a result even after cancellation.
+    info.pingCount++;
+    info.siteCount++;
+    SitePing ping = sitePings.get(info.id);
+    if (ping != null) {
+      sitePings.remove(info.id);
+      ping.cancel();
     }
   }
 
@@ -686,8 +701,18 @@ public class SettingsProxyController extends RecyclerViewController<Void> implem
     };
   }
 
+  private boolean hasAutomaticRoute () {
+    // TdlibRouteSelector excludes WEB proxies and the fork excludes direct connections.
+    for (Settings.Proxy proxy : proxies) {
+      if (!proxy.isWeb()) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private void checkAutoSwitchItems () {
-    boolean canSwitchAutomatically = !proxies.isEmpty();
+    boolean canSwitchAutomatically = hasAutomaticRoute();
     if (this.hasProxyAutoSwitchSettings != canSwitchAutomatically) {
       this.hasProxyAutoSwitchSettings = canSwitchAutomatically;
       if (canSwitchAutomatically) {
@@ -737,7 +762,7 @@ public class SettingsProxyController extends RecyclerViewController<Void> implem
     items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
     items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.ProxyInfo));
 
-    hasProxyAutoSwitchSettings = !proxies.isEmpty();
+    hasProxyAutoSwitchSettings = hasAutomaticRoute();
     if (hasProxyAutoSwitchSettings) {
       Collections.addAll(items, newAutoSwitchItems());
     }
@@ -877,7 +902,7 @@ public class SettingsProxyController extends RecyclerViewController<Void> implem
         adapter.removeRange(i - 1, 2);
         i = cellIndexToProxyIndex(i);
         if (i != -1) {
-          proxies.remove(i);
+          cancelProxyChecks(proxies.remove(i));
         }
         checkAutoSwitchItems();
       }
@@ -917,6 +942,10 @@ public class SettingsProxyController extends RecyclerViewController<Void> implem
     } else if (viewId == R.id.btn_proxy) {
       Settings.Proxy proxy = (Settings.Proxy) item.getData();
       boolean isEffective = proxy.id == effectiveProxyId;
+      if (!isEffective && proxy.isWeb() && !WebProxyCarriers.canUseSavedProxy(proxy.proxy)) {
+        editProxy(proxy);
+        return;
+      }
       if (!isEffective && proxy.proxy != null) {
         Settings.instance().addOrUpdateProxy(proxy.proxy, proxy.description, true);
       }
@@ -1015,14 +1044,18 @@ public class SettingsProxyController extends RecyclerViewController<Void> implem
         pingProxy(proxy, true);
         adapter.updateValuedSettingByPosition(indexOfProxy(proxy.id));
       } else if (id == R.id.btn_editProxy) {
-        EditProxyController c = new EditProxyController(context, tdlib);
-        c.setArguments(new EditProxyController.Args(proxy));
-        navigateTo(c);
+        editProxy(proxy);
       } else if (id == R.id.btn_removeProxy) {
         removeProxy(proxy);
       }
       return true;
     });
+  }
+
+  private void editProxy (Settings.Proxy proxy) {
+    EditProxyController c = new EditProxyController(context, tdlib);
+    c.setArguments(new EditProxyController.Args(proxy));
+    navigateTo(c);
   }
 
   private void pingProxies () {
