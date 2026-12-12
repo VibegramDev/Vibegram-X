@@ -209,30 +209,32 @@ val patchOpusTask = tasks.register<PatchOpusTask>(
   outputDir.set(layout.buildDirectory.dir(
     "generated/tgx/opus"
   ))
+  modelCacheDir.set(gradle.gradleUserHomeDir.resolve("caches/tgx/opus"))
   dependsOn(validateGitSetupTask)
 }
 
-val patchFfmpegTask = tasks.register<PatchFfmpegTask>(
-  "patchFfmpeg"
+val generateOpusDnnWeightsTask = tasks.register<GenerateOpusDnnWeightsTask>(
+  "generateOpusDnnWeights"
 ) {
   group = "Setup"
-  description = "Creates a patched copy of FFmpeg"
-  inputDir.set(layout.projectDirectory.dir(
-    "jni/third_party/ffmpeg"
-  ))
-  inputSources.from(inputDir.asFileTree.matching {
-    exclude(".git")
-  })
-  patches.from(layout.projectDirectory.dir("jni/patches/ffmpeg").asFileTree.matching {
-    include("*.patch")
-  })
-  revision.set(providers.of(GitInformationSource::class) {
-    parameters.module = layout.projectDirectory.dir("jni/third_party/ffmpeg")
-  }.map {
-    it.commitHashLong
-  })
+  description = "Generates the weights of DRED and deep PLC of opus for calls"
+  msys2Dir.set(msys2Directory(config.msys2Dir))
+  opusDir.set(patchOpusTask.flatMap { it.outputDir })
   outputDir.set(layout.buildDirectory.dir(
-    "generated/tgx/ffmpeg-source"
+    "generated/tgx/opus-dnn-weights"
+  ))
+}
+
+val deflatePrismaGrammarsTask = tasks.register<DeflateFileTask>(
+  "deflatePrismaGrammars"
+) {
+  group = "Setup"
+  description = "Compresses the grammars of libprisma, which libtgxjni.so includes"
+  inputFile.set(layout.projectDirectory.file(
+    "jni/third_party/libprisma/libprisma/grammars.dat"
+  ))
+  outputFile.set(layout.buildDirectory.file(
+    "generated/tgx/prisma/grammars.dat.z"
   ))
   dependsOn(validateGitSetupTask)
 }
@@ -361,11 +363,12 @@ val buildFfmpegTasks = Sdk.VARIANTS.values.filter {
       ndkVersion.set(android.ndkVersion)
       hostTag.set(findHostTag())
       // Input
-      inputDir.set(patchFfmpegTask.flatMap {
-        it.outputDir
-      })
+      inputDir.set(layout.projectDirectory.dir(
+        "jni/third_party/ffmpeg"
+      ))
       inputSources.from(inputDir.asFileTree.matching {
         exclude(
+          ".git",
           "doc",
           "tests",
           "*.md"
@@ -483,6 +486,8 @@ android {
     buildConfigString("LANGUAGE_PACK", Telegram.LANGUAGE_PACK)
 
     buildConfigString("THEME_FILE_EXTENSION", App.THEME_EXTENSION)
+
+    buildConfigString("OPUS_DNN_WEIGHTS_ASSET", Config.OPUS_DNN_WEIGHTS_ASSET)
 
     // Migrated from abi flavors
 
@@ -696,6 +701,9 @@ android {
             ),
             "TLOTTIE_DIR" to layout.buildDirectory.dir(
               "generated/tgx/tlottie/${variant.flavor}"
+            ),
+            "PRISMA_GRAMMARS_DIR" to layout.buildDirectory.dir(
+              "generated/tgx/prisma"
             )
           ).map {
             "-D${it.key}=${it.value.get().asFile.absoluteFile.invariantSeparatorsPath}"
@@ -805,7 +813,8 @@ android {
 
       nativeBuildTasks.addAll(arrayOf(
         patchJetpackMediaTasks[sdkVariant.jetpackMediaFlavor]!!,
-        patchOpusTask
+        patchOpusTask,
+        deflatePrismaGrammarsTask
       ))
 
       val abiFilters = variant.findAbiFilters(globalAbiFilters)
@@ -865,6 +874,11 @@ android {
         )
         addGeneratedSourceDirectory(
           generateEmojiSetsTask, GenerateEmojiSetsTask::kotlinOutputDir
+        )
+      }
+      if (!sdkVariant.isLegacy) {
+        variant.sources.assets?.addGeneratedSourceDirectory(
+          generateOpusDnnWeightsTask, GenerateOpusDnnWeightsTask::outputDir
         )
       }
 
@@ -1096,6 +1110,12 @@ dependencies {
     libs.androidx.browser.latest
   )
   flavorImplementation(
+    libs.androidx.webkit.legacy,
+    libs.androidx.webkit.lollipop,
+    libs.androidx.webkit.marshmallow,
+    libs.androidx.webkit.latest
+  )
+  flavorImplementation(
     libs.androidx.work.runtime.legacy,
     libs.androidx.work.runtime.lollipop,
     libs.androidx.work.runtime.marshmallow,
@@ -1106,10 +1126,11 @@ dependencies {
     libs.androidx.exifinterface.latest
   )
   flavorImplementation(
-    libs.androidx.webkit.legacy,
-    libs.androidx.webkit.latest
+    libs.androidx.biometric.legacy,
+    libs.androidx.biometric.legacy,
+    libs.androidx.biometric.legacy,
+    libs.androidx.biometric.latest
   )
-  implementation(libs.androidx.biometric)
   Sdk.VARIANTS.values
     .filter {
       "sinceMarshmallowPreQ" in findExtraFolders(it)
@@ -1155,6 +1176,9 @@ dependencies {
     libs.androidx.camera.view.marshmallow,
     libs.androidx.camera.view.latest
   )
+  // Credential Manager: https://developer.android.com/jetpack/androidx/releases/credentials
+  sinceNougatImplementation(libs.androidx.credentials.latest)
+  sinceNougatImplementation(libs.androidx.credentials.play.services.auth.latest)
   // Google Play Services: https://developers.google.com/android/guides/releases
   flavorImplementation(
     libs.google.play.services.base.legacy,

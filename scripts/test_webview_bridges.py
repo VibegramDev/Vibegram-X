@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Release contracts shared by the app's three text-only WebView bridges."""
+"""Release contracts shared by text-only WebViews and TGX's typed proxy bridge."""
 from pathlib import Path
 import re
 import subprocess
@@ -12,8 +12,15 @@ assert 'webView.addJavascriptInterface(' not in bridge, 'no global fallback when
 assert '!bridge.attachTo(' in app and 'return;' in app.split('!bridge.attachTo(', 1)[1].split('webView.loadUrl', 1)[0]
 assert 'requestWebAppPlaceholder(' in app and 'new TdApi.GetWebAppPlaceholder(' not in app
 assert 'isMainFrame' in bridge and 'WebViewCompat.removeWebMessageListener' in bridge
-for path in ['webapp/WebAppBridge.java', 'proxy/WebProxyTransport.java', 'stars/PaymentWebController.java']:
+for path in ['webapp/WebAppBridge.java', 'stars/PaymentWebController.java']:
     assert 'U.getWebMessageText(message)' in (base / path).read_text(), path
+src = Path(__file__).resolve().parents[1] / 'app/src'
+modern = (src / 'sinceLollipop/kotlin/tgx/flavor/ModernWebProxy.kt').read_text()
+carrier = (src / 'main/kotlin/tgx/webproxy/WebProxyCarrier.kt').read_text()
+assert 'when (message.type)' in modern and 'WebMessageCompat.TYPE_STRING ->' in modern
+assert 'WebMessageCompat.TYPE_ARRAY_BUFFER ->' in modern and 'if (isBinary)' in modern
+assert '!isMainFrame' in carrier and 'document !== this.document' in carrier
+assert not (base / 'proxy/WebProxyTransport.java').exists()
 source = (base / 'U.java').read_text()
 match = re.search(r'public static (?:@Nullable )?String getWebMessageText .*?\n  }', source, re.S)
 assert match
@@ -29,4 +36,4 @@ with tempfile.TemporaryDirectory() as tmp:
       } }''')
     subprocess.run(['javac', str(f)], check=True)
     subprocess.run(['java', '-cp', tmp, 'Probe'], check=True)
-print('PASS: text-only callbacks, scoped Mini App bridge, shared outline request')
+print('PASS: text-only callbacks, typed TGX web proxy, scoped Mini App bridge, shared outline request')

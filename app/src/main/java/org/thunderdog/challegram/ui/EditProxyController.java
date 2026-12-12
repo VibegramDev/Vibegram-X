@@ -24,7 +24,6 @@ import android.view.inputmethod.EditorInfo;
 import android.widget.LinearLayout;
 
 import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
 import androidx.recyclerview.widget.RecyclerView;
 
 import org.drinkless.tdlib.TdApi;
@@ -35,15 +34,16 @@ import org.thunderdog.challegram.data.TD;
 import org.thunderdog.challegram.navigation.HeaderView;
 import org.thunderdog.challegram.navigation.Menu;
 import org.thunderdog.challegram.navigation.ViewController;
-import org.thunderdog.challegram.proxy.WebProxy;
-import org.thunderdog.challegram.proxy.WebProxyTransport;
 import org.thunderdog.challegram.telegram.Tdlib;
 import org.thunderdog.challegram.telegram.TdlibContext;
+import org.thunderdog.challegram.telegram.TdlibUi;
 import org.thunderdog.challegram.theme.ColorId;
+import org.thunderdog.challegram.tool.Intents;
 import org.thunderdog.challegram.tool.Keyboard;
 import org.thunderdog.challegram.tool.Screen;
 import org.thunderdog.challegram.tool.Strings;
 import org.thunderdog.challegram.unsorted.Settings;
+import org.thunderdog.challegram.util.StringList;
 import org.thunderdog.challegram.widget.FillingDecoration;
 import org.thunderdog.challegram.widget.MaterialEditTextGroup;
 
@@ -53,6 +53,8 @@ import java.util.List;
 import me.vkryl.android.text.AcceptFilter;
 import me.vkryl.android.widget.FrameLayoutFix;
 import me.vkryl.core.StringUtils;
+import me.vkryl.core.collection.IntList;
+import tgx.td.Td;
 
 public class EditProxyController extends EditBaseController<EditProxyController.Args> implements SettingsAdapter.TextChangeListener, Menu, View.OnClickListener {
   public static final int MODE_SOCKS5 = 1;
@@ -69,11 +71,6 @@ public class EditProxyController extends EditBaseController<EditProxyController.
     }
 
     public Args (Settings.Proxy proxy) {
-      if (WebProxy.isWeb(proxy.proxy)) {
-        this.mode = MODE_WEB;
-        this.existingProxy = proxy;
-        return;
-      }
       switch (proxy.proxy.type.getConstructor()) {
         case TdApi.ProxyTypeSocks5.CONSTRUCTOR:
           this.mode = MODE_SOCKS5;
@@ -84,8 +81,14 @@ public class EditProxyController extends EditBaseController<EditProxyController.
         case TdApi.ProxyTypeHttp.CONSTRUCTOR:
           this.mode = MODE_HTTP;
           break;
+        case TdApi.ProxyTypeWeb.CONSTRUCTOR:
+          this.mode = MODE_WEB;
+          break;
         default:
-          throw new UnsupportedOperationException(proxy.proxy.toString());
+          Td.assertProxyType_40673e07();
+          // By the type only: the proxy itself holds its secret
+          final int constructor = proxy.proxy.type.getConstructor();
+          throw new UnsupportedOperationException(Integer.toString(constructor));
       }
       this.existingProxy = proxy;
     }
@@ -116,7 +119,7 @@ public class EditProxyController extends EditBaseController<EditProxyController.
   }
 
   private SettingsAdapter adapter;
-  private ListItem server, port;
+  private ListItem server, port, path;
 
   private ListItem username, password;
   private ListItem secret;
@@ -133,7 +136,7 @@ public class EditProxyController extends EditBaseController<EditProxyController.
       @Override
       protected void modifyEditText (ListItem item, ViewGroup parent, MaterialEditTextGroup editText) {
         final int itemId = item.getId();
-        if (itemId == R.id.edit_proxy_server) {
+        if (itemId == R.id.edit_proxy_server || itemId == R.id.edit_proxy_path) {
           editText.getEditText().setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
           editText.getEditText().setIsPassword(false);
         } else if (itemId == R.id.edit_proxy_port) {
@@ -162,16 +165,36 @@ public class EditProxyController extends EditBaseController<EditProxyController.
     final TdApi.Proxy proxy = localProxy != null ? localProxy.proxy : null;
     final int mode = getArgumentsStrict().mode;
 
-    int baseFillCount = mode == MODE_WEB ? 1 : 2;
+    int baseFillCount = 2;
 
     List<ListItem> items = new ArrayList<>();
     items.add(new ListItem(ListItem.TYPE_HEADER_PADDED, 0, 0, R.string.Connection));
     items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
-    items.add(server = new ListItem(ListItem.TYPE_EDITTEXT_NO_PADDING, R.id.edit_proxy_server, 0, R.string.UseProxyServer)
+    final int serverHint = mode == MODE_WEB ? R.string.UseProxyDomain : R.string.UseProxyServer;
+    items.add(server = new ListItem(
+      ListItem.TYPE_EDITTEXT_NO_PADDING,
+      R.id.edit_proxy_server,
+      0,
+      serverHint
+    )
       .setStringValue(proxy != null ? proxy.server : "")
       .setInputFilters(new InputFilter[]{ new InputFilter.LengthFilter(255) }));
-    if (mode != MODE_WEB) {
-      items.add((port = new ListItem(ListItem.TYPE_EDITTEXT_NO_PADDING, R.id.edit_proxy_port, 0, R.string.UseProxyPort)
+    if (mode == MODE_WEB) {
+      items.add((path = new ListItem(
+        ListItem.TYPE_EDITTEXT_NO_PADDING,
+        R.id.edit_proxy_path,
+        0,
+        R.string.UseProxyPath
+      )
+        .setStringValue(proxy != null ? ((TdApi.ProxyTypeWeb) proxy.type).path : "")
+        .setInputFilters(new InputFilter[] {new InputFilter.LengthFilter(128)})));
+    } else {
+      items.add((port = new ListItem(
+        ListItem.TYPE_EDITTEXT_NO_PADDING,
+        R.id.edit_proxy_port,
+        0,
+        R.string.UseProxyPort
+      )
         .setStringValue(proxy != null ? Integer.toString(proxy.port) : "")
         .setInputFilters(new InputFilter[] {new InputFilter.LengthFilter(255)})));
     }
@@ -183,8 +206,6 @@ public class EditProxyController extends EditBaseController<EditProxyController.
 
     if (mode == MODE_HTTP) {
       items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.HttpProxyTransparentHint));
-    } else if (mode == MODE_WEB) {
-      items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.WebProxyHint));
     }
 
     final int fillIndex, fillCount;
@@ -204,11 +225,19 @@ public class EditProxyController extends EditBaseController<EditProxyController.
         fillCount = 2;
         break;
       }
-      case MODE_WEB:
-      case MODE_MTPROTO: {
+      case MODE_MTPROTO:
+      case MODE_WEB: {
         items.add(new ListItem(ListItem.TYPE_HEADER, 0, 0, R.string.ProxyCredentials));
         items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
         fillIndex = items.size();
+        final String secretValue;
+        if (proxy == null) {
+          secretValue = null;
+        } else if (mode == MODE_WEB) {
+          secretValue = ((TdApi.ProxyTypeWeb) proxy.type).secret;
+        } else {
+          secretValue = ((TdApi.ProxyTypeMtproto) proxy.type).secret;
+        }
         items.add(secret = new ListItem(ListItem.TYPE_EDITTEXT_NO_PADDING, R.id.edit_proxy_secret, 0, R.string.ProxySecretHint)
           .setInputFilters(new InputFilter[] {new AcceptFilter() {
             @Override
@@ -216,7 +245,7 @@ public class EditProxyController extends EditBaseController<EditProxyController.
               return Strings.isHex(c);
             }
           }})
-          .setStringValue(proxy != null ? ((TdApi.ProxyTypeMtproto) proxy.type).secret : null));
+          .setStringValue(secretValue));
         items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
         fillCount = 1;
         break;
@@ -234,7 +263,7 @@ public class EditProxyController extends EditBaseController<EditProxyController.
         ListItem item = (ListItem) view.getTag();
         int itemId = item != null ? item.getId() : 0;
         if (itemId == R.id.edit_proxy_port ||
-          (mode == MODE_WEB && itemId == R.id.edit_proxy_server) ||
+          itemId == R.id.edit_proxy_path ||
           itemId == R.id.edit_proxy_password ||
           itemId == R.id.edit_proxy_secret) {
           outRect.bottom = Screen.dp(12f);
@@ -263,6 +292,7 @@ public class EditProxyController extends EditBaseController<EditProxyController.
   public void onTextChanged (int id, ListItem item, MaterialEditTextGroup v) {
     if (id == R.id.edit_proxy_server ||
       id == R.id.edit_proxy_port ||
+      id == R.id.edit_proxy_path ||
       id == R.id.edit_proxy_username ||
       id == R.id.edit_proxy_password ||
       id == R.id.edit_proxy_secret) {
@@ -270,25 +300,12 @@ public class EditProxyController extends EditBaseController<EditProxyController.
     }
   }
 
-  private static String trimmed (@Nullable ListItem item) {
-    final String value = item != null ? item.getStringValue() : null;
-    return value != null ? value.trim() : "";
-  }
-
-  private String secretValue () {
-    return trimmed(secret);
-  }
-
   private void checkDoneVisibility (int id) {
     if (id != 0) {
       adapter.updateEditTextById(id, false, false);
     }
-    final String server = trimmed(this.server);
-    if (getArgumentsStrict().mode == MODE_WEB) {
-      setDoneVisible(!server.isEmpty() && !secretValue().isEmpty());
-      return;
-    }
-    final String port = this.port.getStringValue().trim();
+    final String server = this.server.getStringValue().trim();
+    final String port = this.port != null ? this.port.getStringValue().trim() : "443";
     setDoneVisible(!server.isEmpty() && !port.isEmpty());
   }
 
@@ -323,18 +340,6 @@ public class EditProxyController extends EditBaseController<EditProxyController.
     }
   }
 
-  private void saveProxy (@NonNull TdApi.Proxy proxy) {
-    int proxyId = getArgumentsStrict().existingProxy != null ? getArgumentsStrict().existingProxy.id : Settings.PROXY_ID_NONE;
-    Settings.instance().addOrUpdateProxy(proxy, null, true, proxyId);
-    if (navigationController != null) {
-      ViewController<?> c = navigationController.getPreviousStackItem();
-      if (c != null && c.getId() != R.id.controller_proxyList) {
-        navigationController.getStack().insertBack(new SettingsProxyController(context, tdlib));
-      }
-    }
-    navigateBack();
-  }
-
   private void addProxy (@NonNull TdApi.Proxy proxy) {
     setInProgress(true);
     // Calling TDLib method just to validate input
@@ -347,11 +352,74 @@ public class EditProxyController extends EditBaseController<EditProxyController.
           .icon(R.drawable.baseline_warning_24)
           .show(tdlib, errorText)
           .hideDelayed();
+      } else if (proxy.type.getConstructor() == TdApi.ProxyTypeWeb.CONSTRUCTOR) {
+        // Store the canonical host and secret TDLib will later return for this carrier.
+        confirmWebProxy(addedProxy.proxy);
       } else {
-        // Assuming values passed to AddProxy do not differ from the received TdApi.Proxy object
-        saveProxy(proxy);
+        saveProxy(proxy, true);
       }
     }));
+  }
+
+  private void confirmWebProxy (@NonNull TdApi.Proxy proxy) {
+    confirmWebProxy(proxy, TdlibUi.newWebProxyWarning(context));
+  }
+
+  private void confirmWebProxy (@NonNull TdApi.Proxy proxy, TdlibUi.WebProxyWarning warning) {
+    IntList ids = new IntList(3);
+    StringList strings = new StringList(3);
+    IntList colors = new IntList(3);
+    IntList icons = new IntList(3);
+
+    ids.append(R.id.btn_save);
+    if (warning.hasRisks) {
+      strings.append(warning.needsUpdate ? R.string.ProxySaveForLater : R.string.WebProxyProceed);
+      colors.append(OptionColor.NORMAL);
+      icons.append(R.drawable.baseline_check_24);
+    } else {
+      strings.append(R.string.ProxyEnable);
+      colors.append(OptionColor.BLUE);
+      icons.append(R.drawable.baseline_security_24);
+    }
+
+    if (warning.updatePackageName != null) {
+      ids.append(R.id.btn_updateWebView);
+      strings.append(Lang.getString(R.string.WebProxyUpdate, warning.webViewName));
+      colors.append(OptionColor.BLUE);
+      icons.append(R.drawable.baseline_system_update_24);
+    }
+
+    ids.append(R.id.btn_cancel);
+    strings.append(R.string.Cancel);
+    colors.append(OptionColor.NORMAL);
+    icons.append(R.drawable.baseline_cancel_24);
+
+    showOptions(warning.text, ids.get(), strings.get(), colors.get(), icons.get(), (view, id) -> {
+      if (id == R.id.btn_save) {
+        saveProxy(proxy, !warning.needsUpdate);
+      } else if (id == R.id.btn_updateWebView) {
+        Intents.openGooglePlay(warning.updatePackageName);
+      }
+      return true;
+    });
+  }
+
+  private void saveProxy (@NonNull TdApi.Proxy proxy, boolean enable) {
+    Settings.Proxy existingProxy = getArgumentsStrict().existingProxy;
+    int proxyId = existingProxy != null ? existingProxy.id : Settings.PROXY_ID_NONE;
+    int savedProxyId = Settings.instance().addConfirmedProxy(proxy, existingProxy != null ? existingProxy.description : null, enable, proxyId);
+    if (navigationController != null) {
+      ViewController<?> c = navigationController.getPreviousStackItem();
+      if (c != null && c.getId() != R.id.controller_proxyList) {
+        navigationController.getStack().insertBack(new SettingsProxyController(context, tdlib));
+      }
+      ViewController<?> proxyList = navigationController.getPreviousStackItem();
+      boolean isInUse = Settings.instance().getEffectiveProxyId() == savedProxyId;
+      if (proxyList != null && isInUse) {
+        tdlib.ui().requestLocalNetworkAccess(proxyList);
+      }
+    }
+    navigateBack();
   }
 
   @Override
@@ -361,33 +429,8 @@ public class EditProxyController extends EditBaseController<EditProxyController.
 
   @Override
   protected boolean onDoneClick () {
-    if (getArgumentsStrict().mode == MODE_WEB) {
-      // TDLib cannot validate a WEB proxy, it is checked locally
-      final TdApi.Proxy webProxy = WebProxy.create(trimmed(this.server), secretValue());
-      if (webProxy == null) {
-        adapter.updateEditTextById(R.id.edit_proxy_server, false, true);
-        adapter.updateEditTextById(R.id.edit_proxy_secret, false, true);
-        context.tooltipManager()
-          .builder(getDoneButton())
-          .icon(R.drawable.baseline_warning_24)
-          .show(tdlib, Lang.getString(R.string.WebProxyInvalid))
-          .hideDelayed();
-        return false;
-      }
-      if (!WebProxyTransport.isSupported()) {
-        context.tooltipManager()
-          .builder(getDoneButton())
-          .icon(R.drawable.baseline_warning_24)
-          .show(tdlib, Lang.getString(R.string.vg_WebProxyUnsupported))
-          .hideDelayed();
-        return false;
-      }
-      saveProxy(webProxy);
-      return true;
-    }
-
     final String server = this.server.getStringValue().trim();
-    final String portRaw = this.port.getStringValue().trim();
+    final String portRaw = this.port != null ? this.port.getStringValue().trim() : "443";
     final String port = StringUtils.isNumeric(portRaw) ? portRaw : "";
 
     final boolean invalidServer = server.isEmpty();
@@ -410,6 +453,12 @@ public class EditProxyController extends EditBaseController<EditProxyController.
         break;
       case MODE_HTTP:
         type = new TdApi.ProxyTypeHttp(this.username.getStringValue(), this.password.getStringValue(), !this.tcpOnly.getBoolValue());
+        break;
+      case MODE_WEB:
+        type = new TdApi.ProxyTypeWeb(
+          this.path.getStringValue().trim(),
+          this.secret.getStringValue()
+        );
         break;
       default:
         throw new IllegalStateException();

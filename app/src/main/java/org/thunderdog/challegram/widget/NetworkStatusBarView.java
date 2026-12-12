@@ -34,22 +34,22 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.annotation.StringRes;
 
 import org.drinkless.tdlib.TdApi;
 import org.thunderdog.challegram.BaseActivity;
 import org.thunderdog.challegram.R;
-import org.thunderdog.challegram.navigation.DrawerController;
-import org.thunderdog.challegram.navigation.ViewController;
-import org.thunderdog.challegram.telegram.TdlibContext;
-import org.thunderdog.challegram.component.popups.ModernActionedLayout;
 import org.thunderdog.challegram.config.Config;
 import org.thunderdog.challegram.core.Lang;
+import org.thunderdog.challegram.navigation.DrawerController;
+import org.thunderdog.challegram.navigation.ViewController;
 import org.thunderdog.challegram.telegram.ConnectionState;
 import org.thunderdog.challegram.telegram.GlobalAccountListener;
 import org.thunderdog.challegram.telegram.GlobalConnectionListener;
 import org.thunderdog.challegram.telegram.Tdlib;
 import org.thunderdog.challegram.telegram.TdlibAccount;
+import org.thunderdog.challegram.telegram.TdlibContext;
 import org.thunderdog.challegram.telegram.TdlibManager;
 import org.thunderdog.challegram.telegram.TdlibUi;
 import org.thunderdog.challegram.theme.ColorId;
@@ -175,9 +175,16 @@ public class NetworkStatusBarView extends FrameLayoutFix implements Destroyable,
   @Override
   public void onAccountSwitched (TdlibAccount newAccount, TdApi.User profile, int reason, TdlibAccount oldAccount) {
     Tdlib tdlib = newAccount.activeTdlib();
-    if (tdlib != null) {
+    if (tdlib != null && screenTdlib == null) {
       updateNetworkState(tdlib);
     }
+  }
+
+  private @Nullable Tdlib screenTdlib;
+
+  public void setScreenTdlib (@Nullable Tdlib screenTdlib) {
+    this.screenTdlib = screenTdlib;
+    updateNetworkState(screenTdlib != null ? screenTdlib : TdlibManager.instance().current());
   }
 
   @Override
@@ -195,7 +202,9 @@ public class NetworkStatusBarView extends FrameLayoutFix implements Destroyable,
 
   public void updateText (@StringRes int resId) {
     if (tdlib != null && getVisibilityFactor() > 0f) {
-      int stringRes = TdlibUi.stringForConnectionState(state); // FIXME
+      int stringRes = tdlib.isWaitingForPermission() ?
+        R.string.network_WaitingForPermission :
+        TdlibUi.stringForConnectionState(state); // FIXME
       if (resId == 0 || resId == stringRes) {
         updateNetworkState(tdlib);
       }
@@ -203,9 +212,14 @@ public class NetworkStatusBarView extends FrameLayoutFix implements Destroyable,
   }
 
   private void updateNetworkState (final @NonNull Tdlib tdlib) {
+    if (this.tdlib != tdlib) {
+      resetProxyHint();
+    }
     this.tdlib = tdlib;
     this.state = tdlib.connectionState();
-    progressView.setVisibility(state != ConnectionState.CONNECTED && state != ConnectionState.WAITING_FOR_NETWORK ? View.VISIBLE : View.GONE);
+    boolean needProgress =
+      state != ConnectionState.CONNECTED && !tdlib.isWaitingForNetworkOrPermission();
+    progressView.setVisibility(needProgress ? View.VISIBLE : View.GONE);
     checkProxyHint();
     refreshText();
     updateVisible();
@@ -232,7 +246,7 @@ public class NetworkStatusBarView extends FrameLayoutFix implements Destroyable,
 
   private void onProxyTimer () {
     proxyTimerScheduled = false;
-    if (isConnectingState(state) && !proxyHintAvailable && isInternetValidated()) {
+    if (canSuggestProxy() && !proxyHintAvailable && isInternetValidated()) {
       proxyHintAvailable = true;
       statusWrap.setClickable(true);
       statusWrap.setOnClickListener(v -> openProxySettings());
@@ -240,17 +254,22 @@ public class NetworkStatusBarView extends FrameLayoutFix implements Destroyable,
     }
   }
 
+  private boolean canSuggestProxy () {
+    return screenTdlib == null && tdlib != null && !tdlib.isWaitingForPermission() && isConnectingState(state);
+  }
+
   private static boolean isConnectingState (@ConnectionState int state) {
     return state == ConnectionState.CONNECTING || state == ConnectionState.CONNECTING_TO_PROXY;
   }
 
   private void checkProxyHint () {
-    if (isConnectingState(state)) {
+    if (canSuggestProxy()) {
       if (!proxyTimerScheduled && !proxyHintAvailable) {
         proxyTimerScheduled = true;
         postDelayed(proxyTimer, PROXY_HINT_DELAY_MS);
       }
-    } else if (state == ConnectionState.CONNECTED) {
+    } else if (state == ConnectionState.CONNECTED || screenTdlib != null ||
+      (tdlib != null && tdlib.isWaitingForPermission())) {
       resetProxyHint();
     } else {
       // Waiting for network / updating: nothing to suggest right now
@@ -304,8 +323,8 @@ public class NetworkStatusBarView extends FrameLayoutFix implements Destroyable,
   private boolean ignoreTranslation;
 
   /**
-   * The pill is shown only above the chat list. Other screens either show the state themselves
-   * (chats: header subtitle) or must not be covered by it (settings, proxy, drawer, ...).
+   * The pill is shown above the chat list and on sign-in screens that track a separate account.
+   * Other screens show their own state or keep the space below the header clear.
    */
   private boolean isOnProxyScreen () {
     final BaseActivity context = UI.getContext(getContext());
@@ -317,7 +336,8 @@ public class NetworkStatusBarView extends FrameLayoutFix implements Destroyable,
       return true;
     }
     final ViewController<?> c = context.navigation().getCurrentStackItem();
-    return c != null && c.getId() != R.id.controller_main;
+    return c != null && c.getId() != R.id.controller_main &&
+      (screenTdlib == null || !c.isUnauthorized());
   }
 
   public void updateVisible () {
@@ -333,7 +353,7 @@ public class NetworkStatusBarView extends FrameLayoutFix implements Destroyable,
 
   @Override
   public void onConnectionDisplayStatusChanged (Tdlib tdlib, boolean isCurrent) {
-    if (isCurrent) {
+    if (screenTdlib != null ? tdlib == screenTdlib : isCurrent) {
       updateNetworkState(tdlib);
     }
   }

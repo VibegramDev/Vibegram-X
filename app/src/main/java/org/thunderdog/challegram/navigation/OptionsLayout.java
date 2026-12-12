@@ -36,6 +36,7 @@ import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.OverScroller;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import androidx.annotation.DrawableRes;
@@ -71,6 +72,7 @@ import me.vkryl.core.StringUtils;
 
 public class OptionsLayout extends LinearLayout implements Animated, RootFrameLayout.MarginModifier {
   private final CustomTextView textView;
+  private final ScrollView textWrap;
   private final CustomTextView headerView;
   private final ViewController<?> parent;
   private final @Nullable ThemeDelegate forcedTheme;
@@ -94,8 +96,12 @@ public class OptionsLayout extends LinearLayout implements Animated, RootFrameLa
     textView = new CustomTextView(context, parent.tdlib());
     textView.setPadding(Screen.dp(16f), Screen.dp(14f), Screen.dp(16f), Screen.dp(6f));
     textView.setTextColorId(ColorId.textLight);
-    textView.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-    addView(textView);
+    textWrap = new ScrollView(context);
+    textWrap.addView(textView, new FrameLayout.LayoutParams(
+      ViewGroup.LayoutParams.MATCH_PARENT,
+      ViewGroup.LayoutParams.WRAP_CONTENT
+    ));
+    addView(textWrap, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
 
     ViewUtils.setBackground(this, new Drawable() {
       @Override
@@ -144,7 +150,7 @@ public class OptionsLayout extends LinearLayout implements Animated, RootFrameLa
     int height = Screen.dp(M3_TOP_SPACE) + getTextHeight();
     for (int i = 0; i < getChildCount(); i++) {
       View view = getChildAt(i);
-      ViewGroup.LayoutParams params = view != m3Spacer ? view.getLayoutParams() : null;
+      ViewGroup.LayoutParams params = view != m3Spacer && view != textWrap ? view.getLayoutParams() : null;
       if (params != null && params.height > 0 && view.getVisibility() != View.GONE) {
         height += params.height;
       }
@@ -154,7 +160,7 @@ public class OptionsLayout extends LinearLayout implements Animated, RootFrameLa
 
   /** @return true if an option item has been added after the header and the info text. */
   public boolean hasItems () {
-    return getChildCount() > indexOfChild(textView) + 1;
+    return getChildCount() > indexOfChild(textWrap) + 1;
   }
 
   /** M3 divider between groups of options: full-width 1dp outlineVariant with 8dp above and below. */
@@ -179,7 +185,7 @@ public class OptionsLayout extends LinearLayout implements Animated, RootFrameLa
 
   private View m3Spacer;
   private boolean scrollable;
-  private int sheetOffset, maxScroll, topInset;
+  private int sheetOffset, maxScroll;
   private Paint handlePaint;
   private OverScroller scroller;
   private VelocityTracker velocityTracker;
@@ -187,12 +193,12 @@ public class OptionsLayout extends LinearLayout implements Animated, RootFrameLa
   private boolean isDragging;
   private float lastTouchY, downTouchY;
 
-  /** Top of the sheet container in view coordinates (pinned to the status bar inset when expanded). */
+  /** Top of the sheet container inside the inset-adjusted window. */
   private int getSheetTop () {
     if (!scrollable) {
       return 0;
     }
-    return Math.max(topInset, sheetOffset - getScrollY());
+    return Math.max(0, sheetOffset - getScrollY());
   }
 
   public boolean isM3Scrollable () {
@@ -204,7 +210,7 @@ public class OptionsLayout extends LinearLayout implements Animated, RootFrameLa
       return Screen.dp(M3_TOP_SPACE);
     }
     // 48dp drag handle area; the header (18dp) or info text (14dp) brings its own top padding.
-    int textPadding = headerView.getVisibility() != View.GONE ? headerView.getPaddingTop() : textView.getVisibility() != View.GONE ? textView.getPaddingTop() : 0;
+    int textPadding = headerView.getVisibility() != View.GONE ? headerView.getPaddingTop() : textWrap.getVisibility() != View.GONE ? textView.getPaddingTop() : 0;
     return Screen.dp(M3Sheets.HANDLE_AREA) - textPadding;
   }
 
@@ -290,7 +296,15 @@ public class OptionsLayout extends LinearLayout implements Animated, RootFrameLa
       }
       case MotionEvent.ACTION_MOVE: {
         trackVelocity(e, false);
-        if (!isDragging && Math.abs(e.getY() - downTouchY) > touchSlop) {
+        float dy = downTouchY - e.getY();
+        if (!isDragging && Math.abs(dy) > touchSlop) {
+          // The expanded sheet lets its description consume swipes within the text.
+          float contentY = downTouchY + getScrollY();
+          if (getSheetTop() == 0 && textWrap.getVisibility() == View.VISIBLE &&
+            contentY >= textWrap.getTop() && contentY < textWrap.getBottom() &&
+            textWrap.canScrollVertically(dy > 0 ? 1 : -1)) {
+            break;
+          }
           isDragging = true;
           lastTouchY = e.getY();
           if (getParent() != null) {
@@ -409,11 +423,7 @@ public class OptionsLayout extends LinearLayout implements Animated, RootFrameLa
 
   @Override
   public void onApplyMarginInsets (View child, FrameLayout.LayoutParams params, Rect legacyInsets, Rect insets, Rect insetsWithoutIme) {
-    Views.setMargins(params, insets.left, 0, insets.right, 0);
-    if (topInset != insets.top) {
-      topInset = insets.top;
-      requestLayout();
-    }
+    Views.setMargins(params, insets.left, insets.top, insets.right, 0);
     Views.setPaddingBottom(this, insetsWithoutIme.bottom);
   }
 
@@ -424,15 +434,8 @@ public class OptionsLayout extends LinearLayout implements Animated, RootFrameLa
       return;
     }
     super.onMeasure(widthMeasureSpec, heightMeasureSpec);
-
     int currentHeight = getMeasuredHeight();
-    int actualHeight = 0;
-    for (int i = 0; i < getChildCount(); i++) {
-      View view = getChildAt(i);
-      if (view != null) {
-        actualHeight += view.getMeasuredHeight();
-      }
-    }
+    int actualHeight = getChildrenHeight();
     int diff = Math.min(0, currentHeight - actualHeight);
     for (int i = 0; i < getChildCount(); i++) {
       View view = getChildAt(i);
@@ -449,16 +452,26 @@ public class OptionsLayout extends LinearLayout implements Animated, RootFrameLa
     int availableHeight = MeasureSpec.getSize(heightMeasureSpec);
     LinearLayout.LayoutParams spacerParams = (LinearLayout.LayoutParams) m3Spacer.getLayoutParams();
     spacerParams.height = getSpacerBaseHeight(false);
+    ViewGroup.LayoutParams textParams = textWrap.getLayoutParams();
+    textParams.height = ViewGroup.LayoutParams.WRAP_CONTENT;
     boolean scrollable = false;
     if (heightMode != MeasureSpec.UNSPECIFIED && availableHeight > 0) {
       super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
       int limit = availableHeight / 2;
       if (getMeasuredHeight() > limit) {
         scrollable = true;
-        int contentHeight = getMeasuredHeight() - spacerParams.height + getSpacerBaseHeight(true);
+        int handleHeight = getSpacerBaseHeight(true);
+        int contentHeight = getMeasuredHeight() - spacerParams.height + handleHeight;
+        if (textWrap.getVisibility() != View.GONE) {
+          // Fit the title and options alongside the scrolling text when the sheet is expanded.
+          int textHeight = textWrap.getMeasuredHeight();
+          int fixedHeight = contentHeight - textHeight;
+          int availableTextHeight = Math.max(Screen.dp(48f), availableHeight - fixedHeight);
+          textParams.height = Math.min(textHeight, availableTextHeight);
+          contentHeight = fixedHeight + textParams.height;
+        }
         sheetOffset = availableHeight - limit;
-        spacerParams.height = getSpacerBaseHeight(true) + sheetOffset;
-        // Content bottom reaches the view bottom; above the top inset the container is pinned and clips it.
+        spacerParams.height = handleHeight + sheetOffset;
         maxScroll = Math.max(0, sheetOffset + contentHeight - availableHeight);
       }
     }
@@ -481,6 +494,17 @@ public class OptionsLayout extends LinearLayout implements Animated, RootFrameLa
       }
     }
     return true;
+  }
+
+  private int getChildrenHeight () {
+    int height = 0;
+    for (int i = 0; i < getChildCount(); i++) {
+      View view = getChildAt(i);
+      if (view != null && view.getVisibility() != View.GONE) {
+        height += view.getMeasuredHeight();
+      }
+    }
+    return height;
   }
 
   public static @ColorId int getOptionColorId (@ViewController.OptionColor int color) {
@@ -625,13 +649,13 @@ public class OptionsLayout extends LinearLayout implements Animated, RootFrameLa
       TextEntity[] parsed = TD.collectAllEntities(context, tdlib, info, false, null);
       setInfo(str, parsed, isTitle, maxLineCount);
     } else {
-      textView.setVisibility(View.GONE);
+      textWrap.setVisibility(View.GONE);
     }
   }
 
   public void setInfo (String text, TextEntity[] entities, boolean isTitle, int maxLineCount) {
     if (!StringUtils.isEmpty(text)) {
-      textView.setVisibility(View.VISIBLE);
+      textWrap.setVisibility(View.VISIBLE);
       textView.setMaxLineCount(maxLineCount);
       if (isTitle) {
         textView.setBoldText(text, entities, false);
@@ -643,12 +667,12 @@ public class OptionsLayout extends LinearLayout implements Animated, RootFrameLa
         textView.setTextColorId(ColorId.textLight);
       }
     } else {
-      textView.setVisibility(View.GONE);
+      textWrap.setVisibility(View.GONE);
     }
   }
 
   public int getTextHeight () {
-    if (textView.getVisibility() == View.VISIBLE) {
+    if (textWrap.getVisibility() == View.VISIBLE) {
       return textView.getCurrentHeight(UI.getContext(getContext()).getControllerWidth(textView));
     } else {
       return 0;

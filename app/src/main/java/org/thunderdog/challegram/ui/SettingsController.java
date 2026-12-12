@@ -557,6 +557,11 @@ public class SettingsController extends ViewController<Void> implements
             case TdApi.SuggestedActionSetLoginEmailAddress.CONSTRUCTOR:
               view.setText(obtainWrapper(Lang.getString(R.string.ReminderSetLoginEmailText), action.getConstructor()));
               break;
+            case TdApi.SuggestedActionAddLoginPasskey.CONSTRUCTOR: {
+              String text = Lang.getString(R.string.ReminderAddPasskeyText);
+              view.setText(obtainWrapper(text, action.getConstructor()));
+              break;
+            }
             default:
               Td.assertSuggestedAction_17e8d183();
               throw Td.unsupported(action);
@@ -814,6 +819,14 @@ public class SettingsController extends ViewController<Void> implements
         break;
       case TdApi.SuggestedActionSetLoginEmailAddress.CONSTRUCTOR:
         item = new ListItem(ListItem.TYPE_INFO_MULTILINE, R.id.btn_suggestion, R.drawable.baseline_alternate_email_24, R.string.ReminderSetLoginEmail);
+        break;
+      case TdApi.SuggestedActionAddLoginPasskey.CONSTRUCTOR:
+        item = new ListItem(
+          ListItem.TYPE_INFO_MULTILINE,
+          R.id.btn_suggestion,
+          R.drawable.baseline_vpn_key_24,
+          R.string.ReminderAddPasskey
+        );
         break;
       default:
         Td.assertSuggestedAction_17e8d183();
@@ -1138,7 +1151,7 @@ public class SettingsController extends ViewController<Void> implements
         });
       }
     } else if (viewId == R.id.btn_copyDebug) {
-      UI.copyText(U.getUsefulMetadata(tdlib), R.string.CopiedText);
+      copyReportDetails();
     } else if (viewId == R.id.btn_themeSettings) {
       navigateTo(new SettingsThemeController(context, tdlib));
     } else if (viewId == R.id.btn_tweakSettings) {
@@ -1233,6 +1246,21 @@ public class SettingsController extends ViewController<Void> implements
         tdlib.ui().editLoginEmail(this);
         return;
       }
+      case TdApi.SuggestedActionAddLoginPasskey.CONSTRUCTOR: {
+        info = Lang.getString(R.string.ReminderAddPasskeyDescription);
+
+        ids.append(R.id.btn_addPasskey);
+        titles.append(R.string.PasskeyAdd);
+        colors.append(OptionColor.BLUE);
+        icons.append(R.drawable.baseline_vpn_key_24);
+
+        ids.append(R.id.btn_cancel);
+        titles.append(R.string.ReminderAddPasskeyHide);
+        colors.append(OptionColor.NORMAL);
+        icons.append(R.drawable.baseline_cancel_24);
+
+        break;
+      }
       default: {
         Td.assertSuggestedAction_17e8d183();
         throw Td.unsupported(suggestedAction);
@@ -1256,6 +1284,10 @@ public class SettingsController extends ViewController<Void> implements
             UI.showError(result);
           }
         });
+      } else if (id == R.id.btn_addPasskey) {
+        SettingsPasskeysController controller = new SettingsPasskeysController(context, tdlib);
+        controller.setArguments(new SettingsPasskeysController.Args(true, null, null));
+        navigateTo(controller);
       } else if (id == R.id.btn_info) {
         tdlib.ui().openUrl(this, Lang.getStringSecure(R.string.url_faqPhoneNumber), new TdlibUi.UrlOpenParameters().forceInstantView());
       } else if (id == R.id.btn_cancel) {
@@ -1373,7 +1405,7 @@ public class SettingsController extends ViewController<Void> implements
       if (id == R.id.btn_copyText) {
         UI.copyText(Lang.getAppBuildAndVersion(tdlib), R.string.CopiedText);
       } else if (id == R.id.btn_copyDebug) {
-        UI.copyText(U.getUsefulMetadata(tdlib), R.string.CopiedText);
+        copyReportDetails();
       } else if (id == R.id.btn_pushService) {
         SettingsBugController c = new SettingsBugController(context, tdlib);
         c.setArguments(new SettingsBugController.Args(SettingsBugController.Section.PUSH));
@@ -1392,6 +1424,11 @@ public class SettingsController extends ViewController<Void> implements
       }
       return true;
     });
+  }
+
+  private void copyReportDetails () {
+    String details = U.getUsefulMetadata(tdlib);
+    UI.copyText(TD.toExpandableQuoteCopyText(details), R.string.CopiedText);
   }
 
   @Override
