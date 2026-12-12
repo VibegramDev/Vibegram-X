@@ -918,6 +918,10 @@ public class TdlibListeners {
     }
   }
 
+  public void notifyMyMessagesDeleted (long chatId, long[] messageIds) {
+    runMessageUpdate(chatId, listener -> listener.onMyMessagesDeleted(chatId, messageIds));
+  }
+
   // updateDeleteMessages
 
   void updateMessagesDeleted (TdApi.UpdateDeleteMessages update) {

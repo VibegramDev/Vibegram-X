@@ -34,6 +34,8 @@ public interface MessageListener {
   default void onMessageUnreadPollVotesChanged (long chatId, long messageId, boolean hasUnreadPollVote, int unreadPollVoteCount) { }
   default void onMessageUnreadReactionsChanged (long chatId, long messageId, @Nullable TdApi.UnreadReaction[] unreadReactions, int unreadReactionCount) { }
   default void onMessagesDeleted (long chatId, long[] messageIds) { }
+  /** UI thread: reconcile a successful Delete My Messages batch, not a second deletion event. */
+  default void onMyMessagesDeleted (long chatId, long[] messageIds) { }
   default void onMessageLiveLocationViewed (long chatId, long messageId) { }
   /** A bot types a reply in real time: the reply so far, replacing the previous one. */
   default void onPendingMessage (TdApi.UpdatePendingMessage update) { }

@@ -48,6 +48,7 @@ import org.thunderdog.challegram.unsorted.Settings;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 
 import me.vkryl.core.DateUtils;
@@ -83,6 +84,35 @@ public class MessagesLoader implements Client.ResultHandler {
 
   private boolean isLoading;
   private int loadingMode;
+
+  // UI thread only. Keep IDs only for the history request that raced the deletion.
+  private HashSet<Long> deletedDuringLoad;
+  private long deletionVersion;
+
+  void onMyMessagesDeleted (long[] messageIds) {
+    deletionVersion++;
+    if (isLoading) {
+      if (deletedDuringLoad == null) {
+        deletedDuringLoad = new HashSet<>();
+      }
+      for (long id : messageIds) {
+        deletedDuringLoad.add(id);
+      }
+    }
+  }
+
+  private boolean containsDeletedMessages (TdApi.Message[] messages) {
+    if (deletedDuringLoad != null) {
+      HashSet<Long> ids = deletedDuringLoad;
+      deletedDuringLoad = null;
+      for (TdApi.Message message : messages) {
+        if (message.chatId == getChatId() && ids.contains(message.id)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
 
   private boolean isLoadingSponsoredMessage;
 
@@ -549,6 +579,7 @@ public class MessagesLoader implements Client.ResultHandler {
   }
 
   public void reuse () {
+    deletedDuringLoad = null;
     scrollMessageId = null;
     scrollHighlightMode = 0;
 
@@ -1124,6 +1155,7 @@ public class MessagesLoader implements Client.ResultHandler {
       final long sourceChatId = fromMessageId.getChatId() != 0 ? fromMessageId.getChatId() : messageThread != null ? messageThread.getChatId() : getChatId();
 
       isLoading = true;
+      deletedDuringLoad = null;
 
       loadingMode = mode;
       loadingLocal = onlyLocal;
@@ -1418,7 +1450,13 @@ public class MessagesLoader implements Client.ResultHandler {
     if (!combineWithMessages.isEmpty()) {
       final boolean bottom = loadingMode == MODE_MORE_BOTTOM;
       UI.post(() -> {
+        if (currentContextId != contextId || getChatId() != chatId) {
+          return;
+        }
         for (TdApi.Message message : combineWithMessages) {
+          if (deletedDuringLoad != null && message.chatId == chatId && deletedDuringLoad.contains(message.id)) {
+            continue;
+          }
           if (bottom) {
             bottomMessage.combineWith(message, true);
           } else {
@@ -1691,6 +1729,17 @@ public class MessagesLoader implements Client.ResultHandler {
         return;
       }
 
+      if (containsDeletedMessages(messages)) {
+        // Retry this page with its original cursor instead of publishing an obsolete snapshot.
+        for (TGMessage item : items) {
+          item.onDestroy();
+        }
+        synchronized (lock) {
+          isLoading = false;
+        }
+        load(lastFromMessageId, lastOffset, lastLimit, loadingMode, false, loadingAllowMoreTop, loadingAllowMoreBottom);
+        return;
+      }
       setKnownTotalMessageCount(knownTotalMessageCount);
       lastSearchNextOffset = nextSearchOffset;
       lastSearchNextFromMessageId = nextSearchFromMessageId;
@@ -1749,11 +1798,21 @@ public class MessagesLoader implements Client.ResultHandler {
   }
 
   private void fetchAlbum (List<TdApi.Message> album) {
+    final long requestContext = contextId;
+    final long requestVersion = deletionVersion;
     tdlib.getAlbum(album, true, null, localAlbum -> {
       if (localAlbum.messages.size() != album.size()) {
-        tdlib.ui().post(() ->
-          manager.updateAlbum(album, localAlbum)
-        );
+        tdlib.ui().post(() -> {
+          if (requestContext != contextId) {
+            return;
+          }
+          if (requestVersion != deletionVersion) {
+            // Look up the missing items again: the batch may belong to a different album.
+            fetchAlbum(album);
+          } else {
+            manager.updateAlbum(album, localAlbum);
+          }
+        });
         // TODO update album
       }
       if (localAlbum.mayHaveMoreItems()) {

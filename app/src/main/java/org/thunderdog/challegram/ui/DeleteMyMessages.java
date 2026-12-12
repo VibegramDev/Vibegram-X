@@ -33,6 +33,7 @@ import org.thunderdog.challegram.navigation.AlertPopup;
 
 import java.text.DateFormat;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -315,6 +316,11 @@ public final class DeleteMyMessages {
         messageIds[i] = messages.get(i).id;
       }
       tdlib.send(new TdApi.DeleteMessages(chatId, messageIds, true), (ok, error) -> UI.post(() -> {
+        if (error == null) {
+          // A stopped job can still have one successful request in flight.
+          Arrays.sort(messageIds);
+          tdlib.listeners().notifyMyMessagesDeleted(chatId, messageIds);
+        }
         if (isFinished) {
           // Cancelled meanwhile: the result has already been reported.
           return;

@@ -4228,6 +4228,21 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
   }
 
   @Override
+  public void onMyMessagesDeleted (long chatId, long[] messageIds) {
+    if (loader.getChatId() != chatId || isEventLog() || areScheduled()) {
+      return;
+    }
+    loader.onMyMessagesDeleted(messageIds);
+    // Normally updateDeleteMessages has removed the rows already. Don't count them twice.
+    for (long messageId : messageIds) {
+      if (adapter.indexOfMessageContainer(new MessageId(chatId, messageId)) != -1) {
+        updateMessagesDeleted(chatId, messageIds);
+        break;
+      }
+    }
+  }
+
+  @Override
   public void onMessagesDeleted (final long chatId, final long[] messageIds) {
     tdlib.ui().post(() -> {
       if (loader.getChatId() == chatId) {
