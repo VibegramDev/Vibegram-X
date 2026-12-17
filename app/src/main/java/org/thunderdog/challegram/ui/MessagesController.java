@@ -11684,9 +11684,23 @@ public class MessagesController extends ViewController<MessagesController.Argume
     }
   }
 
+  // TDLib also treats messages made entirely of invisible characters as empty.
+  private static boolean isBlankMessage (String text) {
+    for (int i = 0; i < text.length();) {
+      int c = text.codePointAt(i);
+      if (c > 0x20 && !Character.isSpaceChar(c) && c != 0x180e && c != 0x2800 && c != 0xfeff && c != 0xfffc &&
+          !(c >= 0x200b && c <= 0x200f) && !(c >= 0x202a && c <= 0x202e) && !(c >= 0xe0000 && c <= 0xe007f) &&
+          c != 0x30a && c != 0x333 && c != 0x33f) {
+        return false;
+      }
+      i += Character.charCount(c);
+    }
+    return true;
+  }
+
   @SuppressWarnings("unchecked")
   private void sendText (TdApi.FormattedText msg, boolean clearInput, boolean allowDice, boolean allowReply, boolean allowLinkPreview, TdApi.MessageSendOptions initialSendOptions) {
-    if ((Td.isEmpty(msg) && !(clearInput && inputView != null && inputView.getText().length() > 0)) || (isSendingText && clearInput)) {
+    if (Td.isEmpty(msg) || isBlankMessage(msg.text) || (isSendingText && clearInput)) {
       return;
     }
     if (!hasSendBasicMessagePermission()) {
