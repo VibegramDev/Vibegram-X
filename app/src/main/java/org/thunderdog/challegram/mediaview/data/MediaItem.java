@@ -1439,6 +1439,16 @@ public class MediaItem implements MessageSourceProvider, InvalidateContentProvid
     return isVideo() || isGif();
   }
 
+  private boolean useGifReceiver;
+
+  public void useGifReceiver () {
+    useGifReceiver = true;
+    // Do not reuse the frozen preview's decoder: it can still be loading its first frame.
+    targetGif = new GifFile(tdlib, sourceAnimation);
+    targetGif.setScaleType(GifFile.FIT_CENTER);
+    targetGif.setUnique(true);
+  }
+
   public boolean isVideo () {
     switch (type) {
       case TYPE_VIDEO:
@@ -1446,7 +1456,7 @@ public class MediaItem implements MessageSourceProvider, InvalidateContentProvid
         return true;
       }
       case TYPE_GIF: {
-        return StringUtils.equalsOrBothEmpty(sourceAnimation.mimeType, "video/mp4");
+        return !useGifReceiver && StringUtils.equalsOrBothEmpty(sourceAnimation.mimeType, "video/mp4");
       }
     }
     return false;

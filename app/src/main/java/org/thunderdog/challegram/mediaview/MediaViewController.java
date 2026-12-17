@@ -3596,12 +3596,31 @@ public class MediaViewController extends ViewController<MediaViewController.Args
     setVideoFactor(factor);
   }
 
+  private boolean tryGifReceiver (@Nullable MediaItem item) {
+    if (item == null || !item.isGifType() || !item.isVideo() || stack.getCurrent() != item) {
+      return false;
+    }
+    MediaCellView cell = mediaView.findCellForItem(item);
+    if (cell == null) {
+      return false;
+    }
+    // Rebind as a native GIF to release the video freeze and decode through FFmpeg.
+    cell.setMedia(null);
+    item.useGifReceiver();
+    cell.setMedia(item);
+    updateVideoState(false);
+    return true;
+  }
+
   @Override
   public boolean onDisplayError (
     @NonNull PlaybackException error,
     @Nullable MediaItem item,
     boolean needsConnection
   ) {
+    if (VideoPlayerView.isVideoDecoderError(error) && tryGifReceiver(item)) {
+      return true;
+    }
     String info = VideoPlayerView.getErrorText(context, error, item, needsConnection);
     return showOptions(
       info,
@@ -3641,6 +3660,9 @@ public class MediaViewController extends ViewController<MediaViewController.Args
       context.getCurrentPopupWindow() != popupView;
     if (!canShowVideoAlert(item, cell) || isCovered) {
       return false;
+    }
+    if (failure.reason == VideoFailureReason.NO_DECODER && tryGifReceiver(item)) {
+      return true;
     }
     if (failure.reason == VideoFailureReason.NO_OUTPUT &&
       failure.error instanceof PlaybackException) {

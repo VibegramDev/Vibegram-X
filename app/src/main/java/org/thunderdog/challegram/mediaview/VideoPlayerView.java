@@ -1296,7 +1296,7 @@ public class VideoPlayerView implements Player.Listener, CallManager.CurrentCall
     return true;
   }
 
-  private static boolean isVideoDecoderError (PlaybackException error) {
+  static boolean isVideoDecoderError (PlaybackException error) {
     if (!U.isRenderError(error)) {
       return false;
     }
