@@ -10,7 +10,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.URI;
-import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.concurrent.TimeUnit;
@@ -25,7 +24,7 @@ public final class GitHubRelease {
   private static final String REPOSITORY = "VibegramDev/Vibegram-X";
   private static final String API = "https://api.github.com/repos/" + REPOSITORY + "/releases";
   private static final String DOWNLOAD = "https://github.com/" + REPOSITORY + "/releases/download/";
-  private static final Pattern ASSET = Pattern.compile("Vibegram-X-([1-9][0-9]{0,9})-arm64-v8a-release\\.apk");
+  private static final Pattern ASSET = Pattern.compile("Vibegram-X-([1-9][0-9]{0,9})-([a-z0-9_-]+)-release\\.apk");
   private static final Pattern TAG = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,63}");
   private static final Pattern SHA256 = Pattern.compile("sha256:[0-9a-f]{64}");
   private static final long MAX_APK_BYTES = 100L * 1024 * 1024;
@@ -48,6 +47,31 @@ public final class GitHubRelease {
     this.url = url;
   }
 
+  // The installed manifest, not BuildConfig, identifies which split was installed.
+  static String abi (long version) {
+    return switch ((int) (version % 100)) {
+      case 1 -> "armeabi-v7a";
+      case 2 -> "arm64-v8a";
+      case 3 -> "x86";
+      case 4 -> "x86_64";
+      default -> null;
+    };
+  }
+
+  private static String assetVariant (long version) {
+    String abi = abi(version);
+    if (abi == null) return null;
+    return switch ((int) (version % 1000 / 100)) {
+      case 0 -> abi.equals("armeabi-v7a") || abi.equals("x86") ? "legacy-" + abi : null;
+      case 1 -> "lollipop-" + abi;
+      case 2 -> "marshmallow-" + abi;
+      case 3 -> "nop-" + abi;
+      case 4 -> "qrs-" + abi;
+      case 5 -> abi; // Keep the original ARM64 asset name for existing clients.
+      default -> null;
+    };
+  }
+
   static GitHubRelease parse (String json, long installed) throws IOException {
     try {
       JSONObject release = new JSONObject(json);
@@ -63,7 +87,7 @@ public final class GitHubRelease {
         if (!match.matches()) continue;
         long version = Long.parseLong(match.group(1));
         if (version > Integer.MAX_VALUE) throw new IOException("Invalid release version");
-        if (version <= installed) continue;
+        if (version <= installed || version % 1000 != installed % 1000 || !match.group(2).equals(assetVariant(version))) continue;
         if (result != null) throw new IOException("Ambiguous release APK");
         Object rawSize = asset.get("size");
         if (!(rawSize instanceof Integer || rawSize instanceof Long)) throw new IOException("Invalid APK size");
@@ -112,7 +136,7 @@ public final class GitHubRelease {
       if (status != 200) throw new IOException("GitHub API HTTP " + status);
       try (InputStream input = connection.getInputStream(); ByteArrayOutputStream output = new ByteArrayOutputStream()) {
         copy(input, output, MAX_METADATA_BYTES, null, cancellation, ignored -> {}, deadline);
-        return new String(output.toByteArray(), StandardCharsets.UTF_8);
+        return new String(output.toByteArray(), "UTF-8");
       }
     } finally {
       connection.disconnect();
@@ -128,6 +152,7 @@ public final class GitHubRelease {
 
   private static HttpsURLConnection open (URI url) throws IOException {
     HttpsURLConnection connection = (HttpsURLConnection) url.toURL().openConnection();
+    tgx.flavor.Flavor.prepareWebProxyDocument(connection); // Enable TLS 1.2 on Android 4.x.
     connection.setInstanceFollowRedirects(false);
     connection.setConnectTimeout(12000);
     connection.setReadTimeout(15000);

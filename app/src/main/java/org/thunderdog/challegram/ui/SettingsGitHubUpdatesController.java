@@ -7,8 +7,6 @@ import android.content.Intent;
 import android.os.Build;
 import android.view.View;
 
-import androidx.annotation.RequiresApi;
-
 import org.thunderdog.challegram.BuildConfig;
 import org.thunderdog.challegram.R;
 import org.thunderdog.challegram.core.Lang;
@@ -24,7 +22,6 @@ import java.util.ArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-@RequiresApi(33)
 final class SettingsGitHubUpdatesController extends RecyclerViewController<Void> implements View.OnClickListener {
   private static final ExecutorService WORKER = Executors.newSingleThreadExecutor();
 
@@ -39,7 +36,7 @@ final class SettingsGitHubUpdatesController extends RecyclerViewController<Void>
   private volatile boolean closed;
 
   static boolean isAvailable (Context context) {
-    return Build.VERSION.SDK_INT >= 33 && GitHubUpdateInstaller.isReleaseChannel(context);
+    return GitHubUpdateInstaller.isReleaseChannel(context);
   }
 
   SettingsGitHubUpdatesController (Context context, Tdlib tdlib) {
@@ -185,7 +182,7 @@ final class SettingsGitHubUpdatesController extends RecyclerViewController<Void>
       return;
     }
     try {
-      if (!context().getPackageManager().canRequestPackageInstalls()) {
+      if (Build.VERSION.SDK_INT >= 26 && !context().getPackageManager().canRequestPackageInstalls()) {
         openAlert(R.string.vg_InstallGitHubUpdate, R.string.vg_UpdatePermission, Lang.getString(R.string.Settings), (dialog, which) -> openPermissionSettings());
         return;
       }

@@ -18,6 +18,18 @@ plugins {
   id("tgx-module")
 }
 
+val vibegram = Properties().apply {
+  rootDir.resolve("vibegram.properties").inputStream().use { load(it) }
+}
+val vibegramVersion = listOf("major", "minor", "patch").joinToString(".") {
+  vibegram.getProperty("version.$it").toInt().also { require(it >= 0) }.toString()
+}
+val vibegramBuild = vibegram.getProperty("version.build").toInt().also {
+  require(it in 1..2097999) { "Invalid Vibegram build number" }
+}
+// Reserve the last three digits for the existing SDK/ABI split identifiers.
+val vibegramCode = (2000 + vibegramBuild) * 1000
+
 val config = tgxConfig.config.get()
 val customGoogleServices = config.googleServicesFile?.let { rootDir.resolve(it) }
 val usedGoogleServices = customGoogleServices ?: file("google-services.json")
@@ -892,15 +904,6 @@ android {
       val sdkFlavor = variant.productFlavors.first { it.first == "SDK" }.second
       val (sdk, sdkVariant) = Sdk.VARIANTS.entries.first { it.value.flavor == sdkFlavor }
 
-      val flavorVersionNameSuffix = StringBuilder().apply {
-        if (config.extension != "none") {
-          append("-${config.extension}")
-        }
-        if (!sdkVariant.displayName.isNullOrEmpty()) {
-          append("-${sdkVariant.displayName}")
-        }
-      }.toString()
-
       var baseVersionCode: Int? = null
       var baseVersionName: String? = null
 
@@ -925,22 +928,16 @@ android {
           sdk * 100 + abi.versionCode
         }
 
-        val abiSuffix = if (abi.isSingleAbi || (config.extension == "none" && sdkVariant.displayName.isNullOrEmpty())) {
-          "-${abi.toDisplayName()}"
-        } else {
-          ""
-        }
-
-        val modifiedVersionCode = baseVersionCode * 1000 + flavorVersionCode
+        val modifiedVersionCode = vibegramCode + flavorVersionCode
         output.versionCode.set(modifiedVersionCode)
 
+        // Keep the original Telegram X version for upstream feature gates and diagnostics.
         baseVersionName = output.versionName.get()
-        val modifiedVersionName = "$baseVersionName.$baseVersionCode$flavorVersionNameSuffix$abiSuffix$buildTypeSuffix"
-        output.versionName.set(modifiedVersionName)
+        output.versionName.set("$vibegramVersion ($vibegramBuild)$buildTypeSuffix")
 
-        val cleanVersionName = modifiedVersionName.replace(Regex("-arm(?=-|$)"), "")
-
-        val fileName = "${config.outputFileNamePrefix}-${cleanVersionName}"
+        val flavorPrefix = if (sdk == Sdk.LATEST) "" else "$sdkFlavor-"
+        val abiName = if (abi == Abi.X64) "x86_64" else abi.toDisplayName()
+        val fileName = "${config.outputFileNamePrefix}-$modifiedVersionCode-$flavorPrefix$abiName$buildTypeSuffix"
         if (output is VariantOutputImpl) {
           output.outputFileName.set("$fileName.apk")
         }

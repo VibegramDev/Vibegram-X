@@ -660,7 +660,7 @@ public class SettingsController extends ViewController<Void> implements
     items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
 
     items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
-    if (android.os.Build.VERSION.SDK_INT >= 33 && SettingsGitHubUpdatesController.isAvailable(context)) {
+    if (SettingsGitHubUpdatesController.isAvailable(context)) {
       items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_checkUpdates, R.drawable.baseline_update_24, R.string.vg_CheckGitHubUpdates));
       items.add(new ListItem(ListItem.TYPE_SEPARATOR));
     }
@@ -1092,7 +1092,7 @@ public class SettingsController extends ViewController<Void> implements
     } else if (viewId == R.id.btn_devices) {
       navigateTo(new SettingsSessionsController(context, tdlib));
     } else if (viewId == R.id.btn_checkUpdates) {
-      if (android.os.Build.VERSION.SDK_INT >= 33 && SettingsGitHubUpdatesController.isAvailable(context)) {
+      if (SettingsGitHubUpdatesController.isAvailable(context)) {
         navigateTo(new SettingsGitHubUpdatesController(context, tdlib));
       }
     } else if (viewId == R.id.btn_sourceCodeChanges) {// TODO provide an ability to view changes in PRs if they are present in both builds
