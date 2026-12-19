@@ -14,4 +14,7 @@
   <string name="vg_UpdateDownloadError">Не удалось скачать или проверить обновление. Ничего не установлено.</string>
   <string name="vg_UpdateInstallError">Не удалось открыть установщик или установить обновление.</string>
   <string name="vg_UpdatePermission">Разрешите Vibegram X установку приложений в настройках Android и вернитесь сюда.</string>
+  <string name="vg_UpdatePrompt">Доступно обновление</string>
+  <string name="vg_UpdateLater">Позже</string>
+  <string name="vg_UpdateDownload">Скачать</string>
 </resources>

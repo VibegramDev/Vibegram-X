@@ -17,4 +17,7 @@
   <item type="id" name="controller_vgGitHubUpdates" />
   <item type="id" name="vg_update_status" />
   <item type="id" name="vg_update_action" />
+  <string name="vg_UpdatePrompt">Update available</string>
+  <string name="vg_UpdateLater">Later</string>
+  <string name="vg_UpdateDownload">Download</string>
 </resources>

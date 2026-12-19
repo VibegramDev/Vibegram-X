@@ -9,6 +9,9 @@ import android.view.View;
 
 import org.thunderdog.challegram.BuildConfig;
 import org.thunderdog.challegram.R;
+import org.thunderdog.challegram.navigation.AlertPopup;
+import org.thunderdog.challegram.tool.Strings;
+import org.thunderdog.challegram.unsorted.Settings;
 import org.thunderdog.challegram.core.Lang;
 import org.thunderdog.challegram.telegram.Tdlib;
 import org.thunderdog.challegram.tool.Intents;
@@ -24,6 +27,70 @@ import java.util.concurrent.Executors;
 
 final class SettingsGitHubUpdatesController extends RecyclerViewController<Void> implements View.OnClickListener {
   private static final ExecutorService WORKER = Executors.newSingleThreadExecutor();
+
+  private static final String LAST_CHECK = "vg_github_checked";
+  private static final String LAST_PROMPT = "vg_github_prompt";
+  private static final String PROMPT_VERSION = "vg_github_prompt_version";
+  private static boolean checking;
+  private static long retryAfter;
+
+  private static boolean canPrompt (MainController home) {
+    return !home.isDestroyed() && home.isFocused() && !home.inTransformMode() &&
+      home.context().getActivityState() == UI.State.RESUMED && home.context().hasWindowFocus() &&
+      !home.context().isPasscodeShowing() && !home.context().isWindowPopupShowing() &&
+      !home.context().navigation().isAnimating() && home.context().navigation().getCurrentStackItem() == home;
+  }
+
+  static void checkOnHome (MainController home) {
+    if (checking || android.os.SystemClock.elapsedRealtime() < retryAfter ||
+        !UpdateReminder.due(System.currentTimeMillis(), Settings.instance().getLong(LAST_CHECK, 0))) return;
+    // Let navigation, unlock and startup permission requests finish first.
+    home.runOnUiThreadOptional(() -> {
+      if (checking || !canPrompt(home) || android.os.SystemClock.elapsedRealtime() < retryAfter ||
+          !UpdateReminder.due(System.currentTimeMillis(), Settings.instance().getLong(LAST_CHECK, 0))) return;
+      checking = true;
+      Context app = home.context().getApplicationContext();
+      WORKER.execute(() -> {
+        try {
+          GitHubRelease result = isAvailable(app) ?
+            GitHubRelease.check(GitHubUpdateInstaller.installedVersion(app), () -> false) : null;
+          UI.post(() -> {
+            checking = false;
+            Settings settings = Settings.instance();
+            long now = System.currentTimeMillis();
+            if (result != null && UpdateReminder.show(result.versionCode, settings.getInt(PROMPT_VERSION, 0),
+                now, settings.getLong(LAST_PROMPT, 0))) {
+              if (!canPrompt(home) || !prompt(home, result)) {
+                retryAfter = android.os.SystemClock.elapsedRealtime() + 60000L;
+                return;
+              }
+              settings.putInt(PROMPT_VERSION, result.versionCode);
+              settings.putLong(LAST_PROMPT, now);
+            }
+            settings.putLong(LAST_CHECK, now);
+          });
+        } catch (IOException | RuntimeException ignored) {
+          UI.post(() -> {
+            checking = false;
+            retryAfter = android.os.SystemClock.elapsedRealtime() + 15 * 60000L;
+          });
+        }
+      });
+    }, null, 1500L);
+  }
+
+  private static boolean prompt (MainController home, GitHubRelease release) {
+    String version = release.tag.replaceFirst("^v(?=[0-9])", "");
+    return home.showAlert(new AlertPopup.Builder(home.context())
+      .setTitle(Lang.getString(R.string.vg_UpdatePrompt))
+      .setMessage("Vibegram X " + version + "  ·  " + Strings.buildSize(release.size))
+      .setNegativeButton(Lang.getString(R.string.vg_UpdateLater), null)
+      .setPositiveButton(Lang.getString(R.string.vg_UpdateDownload), (dialog, which) -> {
+        SettingsGitHubUpdatesController screen = new SettingsGitHubUpdatesController(home.context(), home.tdlib());
+        screen.candidate = release;
+        home.navigateTo(screen);
+      })) != null;
+  }
 
   private enum State { IDLE, CHECKING, CURRENT, AVAILABLE, DOWNLOADING, READY, INSTALLING, CHECK_ERROR, DOWNLOAD_ERROR, INSTALL_ERROR }
 
@@ -64,7 +131,10 @@ final class SettingsGitHubUpdatesController extends RecyclerViewController<Void>
   @Override
   public void onFocus () {
     super.onFocus();
-    if (state == State.IDLE) check();
+    if (state == State.IDLE) {
+      if (candidate == null) check();
+      else download();
+    }
   }
 
   private void render () {

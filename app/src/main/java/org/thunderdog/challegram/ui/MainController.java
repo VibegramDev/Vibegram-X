@@ -982,6 +982,7 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
     boolean resumedFromPermissionRequest = notificationsRequestPending;
     notificationsRequestPending = false;
     showAnnoyingAlertsForCompliance(!resumedFromPermissionRequest);
+    SettingsGitHubUpdatesController.checkOnHome(this);
   }
 
   private void makeStartupChecks () {
@@ -2141,6 +2142,7 @@ public class MainController extends ViewPagerController<Void> implements Menu, M
       ((MainActivity) context()).getMessagesController(tdlib, true);
     }
     showAnnoyingAlertsForCompliance(false);
+    SettingsGitHubUpdatesController.checkOnHome(this);
   }
 
   private boolean syncContactsInitiated;
